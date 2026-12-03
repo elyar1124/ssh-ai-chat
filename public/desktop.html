@@ -324,9 +324,10 @@
       <select id="host-select" class="host-select" title="选择主机"></select>
       <input id="port-input" class="port-input" type="number" value="5901" title="VNC 端口" />
 
+      <button id="btn-fit-mobile" class="bar-btn active" title="自动调整远端桌面分辨率以撑满手机屏幕">📱 满屏适配</button>
       <button id="btn-scale" class="bar-btn active" title="切换适应屏幕 / 1:1 原始大小">适应</button>
-      <button id="btn-reconnect" class="bar-btn">↻ 重连</button>
-      <button id="btn-fullscreen" class="bar-btn">全屏</button>
+      <button id="btn-reconnect" class="bar-btn">↻</button>
+      <button id="btn-fullscreen" class="bar-btn">隐藏栏</button>
       <a href="/" class="bar-btn" style="margin-left:auto;">💬 聊天</a>
     </header>
 
@@ -338,7 +339,9 @@
 
     <footer id="vnc-dock" class="vnc-dock">
       <div class="quick-keys">
-        <button id="btn-pan-mode" class="key-chip">👆 拖动画面</button>
+        <button class="key-chip" data-action="browser_fullscreen" title="切换浏览器全屏 (F11)，隐藏地址栏和标签栏">⛶ 网页全屏</button>
+        <button class="key-chip" data-action="win_maximize" title="最大化当前窗口">🗖 最大化</button>
+        <button id="btn-pan-mode" class="key-chip">👆 拖动</button>
         <button class="key-chip" data-action="right_click">右键</button>
         <button class="key-chip" data-action="scroll_up">↑ 滚轮</button>
         <button class="key-chip" data-action="scroll_down">↓ 滚轮</button>

@@ -474,7 +474,9 @@ app.post('/api/hosts/:id/desktop/key', async (req, res) => {
     enter: 'xdotool key Return',
     escape: 'xdotool key Escape',
     paste: 'xdotool key ctrl+v',
-    select_all_del: 'xdotool key ctrl+a && sleep 0.05 && xdotool key BackSpace'
+    select_all_del: 'xdotool key ctrl+a && sleep 0.05 && xdotool key BackSpace',
+    browser_fullscreen: 'xdotool key F11',
+    win_maximize: 'xdotool key alt+F10'
   };
   const cmd = ACTION_MAP[action];
   if (!cmd) return res.status(400).json({ error: '不支持的快捷操作' });

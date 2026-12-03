@@ -7,9 +7,11 @@ const state = {
   hosts: [],
   hostId: localStorage.getItem('ssh_ai_vnc_host') || 'local-default',
   port: Number(localStorage.getItem('ssh_ai_vnc_port')) || 5901,
+  resizeSession: localStorage.getItem('ssh_ai_vnc_resize') !== '0', // default ON: auto match mobile screen!
   scaleViewport: true,
   dragViewport: false,
-  uiHidden: false
+  uiHidden: false,
+  inputFocused: false
 };
 
 let toastTimer = null;
@@ -62,12 +64,21 @@ function connectVnc() {
     rfb.scaleViewport = state.scaleViewport;
     rfb.clipViewport = !state.scaleViewport;
     rfb.dragViewport = state.dragViewport;
-    rfb.resizeSession = false;
+    rfb.resizeSession = state.resizeSession && !state.inputFocused;
     rfb.qualityLevel = 6;
     rfb.compressionLevel = 2;
 
     rfb.addEventListener('connect', () => {
       setStatus('connected', '已连接');
+      if (state.resizeSession && !state.inputFocused) {
+        // Trigger clean viewport fit right after initial framebuffer arrives
+        setTimeout(() => {
+          if (state.rfb === rfb && state.resizeSession && !state.inputFocused) {
+            rfb.resizeSession = false;
+            rfb.resizeSession = true;
+          }
+        }, 250);
+      }
     });
 
     rfb.addEventListener('disconnect', (e) => {
@@ -104,6 +115,40 @@ $('host-select').addEventListener('change', () => {
 });
 
 $('btn-reconnect').addEventListener('click', connectVnc);
+
+function syncResizeButton() {
+  $('btn-fit-mobile').classList.toggle('active', state.resizeSession);
+  $('btn-fit-mobile').textContent = state.resizeSession ? '📱 满屏适配' : '💻 固定分辨率';
+}
+syncResizeButton();
+
+$('btn-fit-mobile').addEventListener('click', () => {
+  state.resizeSession = !state.resizeSession;
+  localStorage.setItem('ssh_ai_vnc_resize', state.resizeSession ? '1' : '0');
+  syncResizeButton();
+  if (state.rfb) {
+    state.rfb.resizeSession = state.resizeSession && !state.inputFocused;
+  }
+  showToast(
+    state.resizeSession
+      ? '已开启满屏适配：远端桌面将自动变成手机竖屏比例'
+      : '已关闭自动改分辨率（保持当前远端桌面大小）'
+  );
+});
+
+// Freeze remote resize while mobile keyboard is open so desktop doesn't jump
+$('remote-text-input').addEventListener('focus', () => {
+  state.inputFocused = true;
+  if (state.rfb) state.rfb.resizeSession = false;
+});
+$('remote-text-input').addEventListener('blur', () => {
+  state.inputFocused = false;
+  setTimeout(() => {
+    if (!state.inputFocused && state.rfb && state.resizeSession) {
+      state.rfb.resizeSession = true;
+    }
+  }, 300);
+});
 
 $('btn-scale').addEventListener('click', () => {
   state.scaleViewport = !state.scaleViewport;
