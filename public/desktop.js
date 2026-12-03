@@ -8,6 +8,7 @@ const state = {
   hostId: localStorage.getItem('ssh_ai_vnc_host') || 'local-default',
   port: Number(localStorage.getItem('ssh_ai_vnc_port')) || 5901,
   resizeSession: localStorage.getItem('ssh_ai_vnc_resize') !== '0', // default ON: auto match mobile screen!
+  density: Number(localStorage.getItem('ssh_ai_vnc_density')) || 1.45, // >1 = smaller text & wider viewport (no right-edge clipping!)
   scaleViewport: true,
   dragViewport: false,
   uiHidden: false,
@@ -61,21 +62,55 @@ function connectVnc() {
 
   try {
     const rfb = new RFB(container, url, { shared: true });
+
+    // Custom high-DPI remote resize: keeps exact phone portrait aspect ratio while
+    // multiplying resolution by state.density (min 540px wide on portrait) so Chromium
+    // never clips on the right edge and text renders crisply at a comfortable mobile size.
+    rfb._requestRemoteResize = function () {
+      if (!this._resizeSession || this._viewOnly || !this._supportsSetDesktopSize || this._pendingRemoteResize) {
+        return;
+      }
+      const now = Date.now();
+      if (now - this._lastResize < 120) {
+        clearTimeout(this._resizeTimeout);
+        this._resizeTimeout = setTimeout(() => this._requestRemoteResize(), 120 - (now - this._lastResize));
+        return;
+      }
+      this._resizeTimeout = null;
+      const base = this._screenSize();
+      if (!base.w || !base.h) return;
+
+      let targetW = Math.round(base.w * state.density);
+      let targetH = Math.round(base.h * state.density);
+      if (state.density >= 1.2 && targetW < 540) {
+        const boost = 540 / targetW;
+        targetW = 540;
+        targetH = Math.round(targetH * boost);
+      }
+      targetW = Math.max(320, targetW - (targetW % 2));
+      targetH = Math.max(320, targetH - (targetH % 2));
+
+      if (targetW === this._fbWidth && targetH === this._fbHeight) {
+        return;
+      }
+      this._pendingRemoteResize = true;
+      this._lastResize = Date.now();
+      RFB.messages.setDesktopSize(this._sock, targetW, targetH, this._screenID, this._screenFlags);
+    };
+
     rfb.scaleViewport = state.scaleViewport;
     rfb.clipViewport = !state.scaleViewport;
     rfb.dragViewport = state.dragViewport;
     rfb.resizeSession = state.resizeSession && !state.inputFocused;
-    rfb.qualityLevel = 6;
+    rfb.qualityLevel = 7;
     rfb.compressionLevel = 2;
 
     rfb.addEventListener('connect', () => {
       setStatus('connected', '已连接');
       if (state.resizeSession && !state.inputFocused) {
-        // Trigger clean viewport fit right after initial framebuffer arrives
         setTimeout(() => {
           if (state.rfb === rfb && state.resizeSession && !state.inputFocused) {
-            rfb.resizeSession = false;
-            rfb.resizeSession = true;
+            rfb._requestRemoteResize();
           }
         }, 250);
       }
@@ -118,9 +153,28 @@ $('btn-reconnect').addEventListener('click', connectVnc);
 
 function syncResizeButton() {
   $('btn-fit-mobile').classList.toggle('active', state.resizeSession);
-  $('btn-fit-mobile').textContent = state.resizeSession ? '📱 满屏适配' : '💻 固定分辨率';
+  $('btn-fit-mobile').textContent = state.resizeSession ? '📱 满屏' : '💻 固定';
 }
 syncResizeButton();
+
+function applyDensity(nextDensity) {
+  state.density = Math.round(Math.min(2.4, Math.max(1.0, nextDensity)) * 100) / 100;
+  localStorage.setItem('ssh_ai_vnc_density', String(state.density));
+  if (!state.resizeSession) {
+    state.resizeSession = true;
+    localStorage.setItem('ssh_ai_vnc_resize', '1');
+    syncResizeButton();
+  }
+  if (state.rfb) {
+    state.rfb.resizeSession = true;
+    state.rfb._pendingRemoteResize = false;
+    state.rfb._requestRemoteResize();
+  }
+  showToast(`已调整画面密度 ${state.density.toFixed(2)}x（字号${state.density >= 1.5 ? '更小/视野更宽' : '适中'}）`);
+}
+
+$('btn-font-smaller').addEventListener('click', () => applyDensity(state.density + 0.2));
+$('btn-font-larger').addEventListener('click', () => applyDensity(state.density - 0.2));
 
 $('btn-fit-mobile').addEventListener('click', () => {
   state.resizeSession = !state.resizeSession;
