@@ -1,0 +1,17 @@
+{
+  "name": "远程桌面 · VNC",
+  "short_name": "远程桌面",
+  "description": "Mobile VNC Remote Desktop viewer with native Chinese text input",
+  "start_url": "/desktop",
+  "display": "standalone",
+  "background_color": "#0b0f14",
+  "theme_color": "#0b0f14",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

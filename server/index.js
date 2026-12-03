@@ -1,4 +1,5 @@
 import http from 'node:http';
+import net from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -8,7 +9,7 @@ import express from 'express';
 import { WebSocketServer } from 'ws';
 
 import { store } from './store.js';
-import { testHost, openPtyShell, parseSshCommand } from './sshManager.js';
+import { testHost, openPtyShell, parseSshCommand, connectSSH, execOnce } from './sshManager.js';
 import { runAgentTurn } from './agentRunner.js';
 import {
   listDirectory,
@@ -430,6 +431,63 @@ app.delete('/api/conversations/:id', (req, res) => {
   res.json({ ok: true });
 });
 
+// ---- Desktop Helper API (UTF-8 Chinese/Text input & scroll for mobile VNC) ----
+app.post('/api/hosts/:id/desktop/type', async (req, res) => {
+  const host = store.getHost(req.params.id);
+  if (!host) return res.status(404).json({ error: '主机不存在' });
+  const text = String(req.body?.text || '');
+  const pressEnter = Boolean(req.body?.pressEnter);
+  const display = String(req.body?.display || ':1').replace(/[^0-9:.a-zA-Z_-]/g, '') || ':1';
+  if (!text && !pressEnter) return res.status(400).json({ error: '输入内容为空' });
+
+  try {
+    const b64 = Buffer.from(text, 'utf8').toString('base64');
+    const cmds = [`export DISPLAY='${display}'`];
+    if (text) {
+      cmds.push(`TXT=$(printf '%s' '${b64}' | base64 -d)`);
+      cmds.push('xdotool type --clearmodifiers --delay 8 -- "$TXT"');
+    }
+    if (pressEnter) {
+      cmds.push('sleep 0.08 && xdotool key Return');
+    }
+    const r = await execOnce(host, cmds.join('; '), 15000);
+    if (r.code !== 0) {
+      return res.status(400).json({ error: r.stderr.trim() || 'xdotool 执行失败' });
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(400).json({ error: err.message || '发送文字失败' });
+  }
+});
+
+app.post('/api/hosts/:id/desktop/key', async (req, res) => {
+  const host = store.getHost(req.params.id);
+  if (!host) return res.status(404).json({ error: '主机不存在' });
+  const action = String(req.body?.action || '');
+  const display = String(req.body?.display || ':1').replace(/[^0-9:.a-zA-Z_-]/g, '') || ':1';
+
+  const ACTION_MAP = {
+    scroll_up: 'xdotool click 4 click 4 click 4',
+    scroll_down: 'xdotool click 5 click 5 click 5',
+    right_click: 'xdotool click 3',
+    backspace: 'xdotool key BackSpace',
+    enter: 'xdotool key Return',
+    escape: 'xdotool key Escape',
+    paste: 'xdotool key ctrl+v',
+    select_all_del: 'xdotool key ctrl+a && sleep 0.05 && xdotool key BackSpace'
+  };
+  const cmd = ACTION_MAP[action];
+  if (!cmd) return res.status(400).json({ error: '不支持的快捷操作' });
+
+  try {
+    const r = await execOnce(host, `export DISPLAY='${display}'; ${cmd}`, 8000);
+    if (r.code !== 0) return res.status(400).json({ error: r.stderr.trim() || '执行失败' });
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(400).json({ error: err.message || '执行失败' });
+  }
+});
+
 // ---- Vendor Static Assets (Zero External CDN, Compressed & Immutable Cache) ----
 const IMMUTABLE_CACHE = 'public, max-age=31536000, immutable';
 const NO_STORE_CACHE = 'no-store, no-cache, must-revalidate';
@@ -453,14 +511,32 @@ app.get('/vendor/hljs-light.css', (req, res) => {
   sendStaticAsset(req, res, path.join(NM_DIR, 'highlight.js', 'styles', 'github.min.css'), 'text/css; charset=utf-8', IMMUTABLE_CACHE);
 });
 
+// Serve @novnc/novnc ES modules cleanly with Brotli/Gzip + immutable cache
+const NOVNC_ROOT = path.join(NM_DIR, '@novnc', 'novnc');
+app.get('/vendor/novnc/*', (req, res) => {
+  const rel = String(req.params[0] || '');
+  const resolved = path.resolve(NOVNC_ROOT, rel);
+  if (!resolved.startsWith(NOVNC_ROOT + path.sep)) {
+    return res.status(403).end('Forbidden');
+  }
+  const ext = path.extname(resolved).toLowerCase();
+  const ct =
+    ext === '.js' ? 'application/javascript; charset=utf-8'
+      : ext === '.css' ? 'text/css; charset=utf-8'
+        : ext === '.svg' ? 'image/svg+xml'
+          : 'application/octet-stream';
+  sendStaticAsset(req, res, resolved, ct, IMMUTABLE_CACHE);
+});
+
 const ASSET_VERSION = String(Date.now());
 
-app.get(['/', '/index.html'], (req, res) => {
-  const htmlPath = path.join(PUBLIC_DIR, 'index.html');
+function sendVersionedHtml(req, res, htmlFile) {
+  const htmlPath = path.join(PUBLIC_DIR, htmlFile);
   const html = fs
     .readFileSync(htmlPath, 'utf8')
     .replace('/styles.css', `/styles.css?v=${ASSET_VERSION}`)
-    .replace('/app.js', `/app.js?v=${ASSET_VERSION}`);
+    .replace('/app.js', `/app.js?v=${ASSET_VERSION}`)
+    .replace('/desktop.js', `/desktop.js?v=${ASSET_VERSION}`);
   const buf = Buffer.from(html, 'utf8');
   const enc = pickEncoding(req);
   res.setHeader('Cache-Control', NO_STORE_CACHE);
@@ -475,11 +551,19 @@ app.get(['/', '/index.html'], (req, res) => {
     return res.end(zlib.gzipSync(buf, { level: 6 }));
   }
   return res.end(buf);
-});
+}
+
+app.get(['/', '/index.html'], (req, res) => sendVersionedHtml(req, res, 'index.html'));
+app.get(['/desktop', '/desktop.html'], (req, res) => sendVersionedHtml(req, res, 'desktop.html'));
 
 app.get('/app.js', (req, res) => {
   const cache = req.query.v ? IMMUTABLE_CACHE : NO_STORE_CACHE;
   sendStaticAsset(req, res, path.join(PUBLIC_DIR, 'app.js'), 'application/javascript; charset=utf-8', cache);
+});
+
+app.get('/desktop.js', (req, res) => {
+  const cache = req.query.v ? IMMUTABLE_CACHE : NO_STORE_CACHE;
+  sendStaticAsset(req, res, path.join(PUBLIC_DIR, 'desktop.js'), 'application/javascript; charset=utf-8', cache);
 });
 
 app.get('/styles.css', (req, res) => {
@@ -497,6 +581,7 @@ app.use(
 const server = http.createServer(app);
 const chatWss = new WebSocketServer({ noServer: true });
 const termWss = new WebSocketServer({ noServer: true });
+const vncWss = new WebSocketServer({ noServer: true });
 
 // Active agent runs keyed by conversationId
 const activeRuns = new Map();
@@ -527,6 +612,10 @@ server.on('upgrade', (req, socket, head) => {
   } else if (url.pathname === '/ws/terminal') {
     termWss.handleUpgrade(req, socket, head, (ws) => {
       termWss.emit('connection', ws, req, url);
+    });
+  } else if (url.pathname === '/ws/vnc') {
+    vncWss.handleUpgrade(req, socket, head, (ws) => {
+      vncWss.emit('connection', ws, req, url);
     });
   } else {
     socket.destroy();
@@ -770,6 +859,77 @@ termWss.on('connection', async (ws, _req, url) => {
   ws.on('close', () => {
     shell?.close();
   });
+});
+
+// ---- VNC WebSocket-to-TCP Bridge (Local & SSH Tunnel) ----
+vncWss.on('connection', async (ws, _req, url) => {
+  const hostId = url.searchParams.get('hostId') || 'local-default';
+  const rawPort = Number(url.searchParams.get('port')) || 5901;
+  const vncPort = Math.min(65535, Math.max(1024, rawPort));
+  const hostConfig = store.getHost(hostId) || store.listHosts()[0];
+
+  if (!hostConfig) {
+    ws.close(1008, 'Host not found');
+    return;
+  }
+
+  let closed = false;
+  let tcp = null;
+  let sshConn = null;
+
+  const cleanup = () => {
+    if (closed) return;
+    closed = true;
+    try { tcp?.destroy(); } catch {}
+    try { sshConn?.end(); } catch {}
+    try { if (ws.readyState === 1 || ws.readyState === 0) ws.close(); } catch {}
+  };
+
+  const attachStream = (stream) => {
+    tcp = stream;
+    stream.on('data', (chunk) => {
+      if (ws.readyState === 1) {
+        ws.send(chunk, { binary: true });
+      }
+    });
+    stream.on('error', () => cleanup());
+    stream.on('close', () => cleanup());
+
+    ws.on('message', (data) => {
+      if (closed) return;
+      const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
+      try { stream.write(buf); } catch {}
+    });
+    ws.on('close', cleanup);
+    ws.on('error', cleanup);
+  };
+
+  if (hostConfig.type === 'local') {
+    const sock = net.connect({ host: '127.0.0.1', port: vncPort });
+    sock.setNoDelay(true);
+    attachStream(sock);
+    return;
+  }
+
+  // Remote SSH host: tunnel to remote 127.0.0.1:<vncPort>
+  try {
+    sshConn = await connectSSH(hostConfig);
+    if (closed) {
+      sshConn.end();
+      return;
+    }
+    sshConn.forwardOut('127.0.0.1', 0, '127.0.0.1', vncPort, (err, stream) => {
+      if (err) {
+        cleanup();
+        return;
+      }
+      attachStream(stream);
+    });
+    sshConn.on('error', cleanup);
+    sshConn.on('close', cleanup);
+  } catch {
+    cleanup();
+  }
 });
 
 // Periodic server-side WS keepalive ping (detects silent NAT/mobile drops)

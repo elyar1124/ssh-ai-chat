@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="远程桌面" />
+  <meta name="theme-color" content="#0b0f14" />
+  <title>远程桌面 · VNC</title>
+  <link rel="manifest" href="/desktop-manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="apple-touch-icon" href="/icon.svg" />
+  <style>
+    :root {
+      --bg: #0b0f14;
+      --bar: rgba(18, 23, 31, 0.94);
+      --card: #1c222b;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --border: rgba(240, 246, 252, 0.12);
+      --accent: #38bdf8;
+      --primary: #2563eb;
+      --success: #3fb950;
+      --danger: #f85149;
+      --safe-top: env(safe-area-inset-top, 0px);
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+    }
+
+    .hidden { display: none !important; }
+
+    /* Auth Overlay */
+    .auth-screen {
+      position: fixed;
+      inset: 0;
+      z-index: 900;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: var(--bg);
+    }
+    .auth-card {
+      width: 100%;
+      max-width: 340px;
+      background: #161b22;
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 26px 22px;
+      text-align: center;
+    }
+    .auth-card h1 { margin: 0 0 6px; font-size: 19px; }
+    .auth-card p { margin: 0 0 18px; color: var(--muted); font-size: 13.5px; }
+    .auth-card input {
+      width: 100%;
+      padding: 12px 14px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 16px;
+      margin-bottom: 12px;
+    }
+    .auth-card button {
+      width: 100%;
+      padding: 11px;
+      border: none;
+      border-radius: 12px;
+      background: var(--primary);
+      color: #fff;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .auth-err { color: var(--danger); font-size: 13px; margin-top: 10px; }
+
+    /* Layout */
+    .vnc-shell {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100%;
+      height: 100dvh;
+      position: relative;
+    }
+
+    /* Top Bar */
+    .vnc-topbar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: calc(8px + var(--safe-top)) 10px 8px;
+      background: var(--bar);
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .vnc-topbar::-webkit-scrollbar { display: none; }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #d29922;
+    }
+    .status-dot.connected { background: var(--success); }
+    .status-dot.error { background: var(--danger); }
+
+    .host-select {
+      background: var(--card);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 5px 8px;
+      font-size: 12.5px;
+      max-width: 130px;
+    }
+
+    .port-input {
+      width: 60px;
+      background: var(--card);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 5px 7px;
+      font-size: 12.5px;
+      text-align: center;
+    }
+
+    .bar-btn {
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      font-size: 12.5px;
+      font-weight: 500;
+      padding: 6px 10px;
+      border-radius: 9px;
+      cursor: pointer;
+      flex-shrink: 0;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .bar-btn.active {
+      background: rgba(56, 189, 248, 0.2);
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    /* VNC Screen Area */
+    .vnc-stage {
+      flex: 1;
+      min-height: 0;
+      width: 100%;
+      background: #000;
+      position: relative;
+      overflow: hidden;
+      touch-action: none;
+    }
+
+    #vnc-screen {
+      width: 100%;
+      height: 100%;
+    }
+
+    /* Floating Restore Button (when toolbars hidden) */
+    .float-restore {
+      position: fixed;
+      top: calc(10px + var(--safe-top));
+      right: 10px;
+      z-index: 80;
+      background: rgba(15, 23, 42, 0.85);
+      color: #fff;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      backdrop-filter: blur(8px);
+    }
+
+    /* Bottom Dock */
+    .vnc-dock {
+      background: var(--bar);
+      border-top: 1px solid var(--border);
+      padding: 7px 10px calc(8px + var(--safe-bottom));
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      flex-shrink: 0;
+    }
+
+    .quick-keys {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .quick-keys::-webkit-scrollbar { display: none; }
+
+    .key-chip {
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      font-size: 12.5px;
+      padding: 6px 10px;
+      border-radius: 8px;
+      flex-shrink: 0;
+      cursor: pointer;
+    }
+    .key-chip.active {
+      background: rgba(56, 189, 248, 0.2);
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+    .key-chip:active { opacity: 0.7; }
+
+    .text-bar {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .text-bar input {
+      flex: 1;
+      min-width: 0;
+      padding: 9px 12px;
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 15px;
+      outline: none;
+    }
+    .text-bar input:focus {
+      border-color: var(--accent);
+    }
+
+    .send-chip {
+      border: none;
+      border-radius: 12px;
+      padding: 9px 12px;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .send-chip.secondary {
+      background: var(--card);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    .send-chip.primary {
+      background: var(--primary);
+      color: #fff;
+    }
+
+    .toast {
+      position: fixed;
+      top: calc(56px + var(--safe-top));
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 950;
+      background: rgba(15, 23, 42, 0.94);
+      color: #fff;
+      padding: 7px 14px;
+      border-radius: 999px;
+      font-size: 13px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+    }
+  </style>
+</head>
+<body>
+  <!-- Auth Overlay -->
+  <div id="auth-screen" class="auth-screen hidden">
+    <div class="auth-card">
+      <h1>🖥️ 远程桌面 VNC</h1>
+      <p>输入访问密码进入桌面</p>
+      <form id="auth-form">
+        <input id="auth-password" type="password" placeholder="访问密码" autocomplete="current-password" required />
+        <button type="submit">连接桌面</button>
+      </form>
+      <div id="auth-error" class="auth-err hidden"></div>
+    </div>
+  </div>
+
+  <!-- Standalone VNC Shell -->
+  <div class="vnc-shell">
+    <header id="vnc-topbar" class="vnc-topbar">
+      <span class="status-pill">
+        <span id="status-dot" class="status-dot"></span>
+        <span id="status-text">连接中</span>
+      </span>
+
+      <select id="host-select" class="host-select" title="选择主机"></select>
+      <input id="port-input" class="port-input" type="number" value="5901" title="VNC 端口" />
+
+      <button id="btn-scale" class="bar-btn active" title="切换适应屏幕 / 1:1 原始大小">适应</button>
+      <button id="btn-reconnect" class="bar-btn">↻ 重连</button>
+      <button id="btn-fullscreen" class="bar-btn">全屏</button>
+      <a href="/" class="bar-btn" style="margin-left:auto;">💬 聊天</a>
+    </header>
+
+    <button id="btn-restore-ui" class="float-restore hidden">显示工具栏</button>
+
+    <main class="vnc-stage">
+      <div id="vnc-screen"></div>
+    </main>
+
+    <footer id="vnc-dock" class="vnc-dock">
+      <div class="quick-keys">
+        <button id="btn-pan-mode" class="key-chip">👆 拖动画面</button>
+        <button class="key-chip" data-action="right_click">右键</button>
+        <button class="key-chip" data-action="scroll_up">↑ 滚轮</button>
+        <button class="key-chip" data-action="scroll_down">↓ 滚轮</button>
+        <button class="key-chip" data-action="backspace">⌫ 退格</button>
+        <button class="key-chip" data-action="enter">↵ 回车</button>
+        <button class="key-chip" data-action="paste">Ctrl+V</button>
+        <button class="key-chip" data-action="select_all_del">清空</button>
+        <button class="key-chip" data-action="escape">Esc</button>
+      </div>
+
+      <form id="text-form" class="text-bar">
+        <input id="remote-text-input" type="text" placeholder="手机输入中文/英文，直接发送到远端光标处..." autocomplete="off" />
+        <button type="button" id="btn-type-only" class="send-chip secondary">输入</button>
+        <button type="submit" class="send-chip primary">发送 ↵</button>
+      </form>
+    </footer>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script type="module" src="/desktop.js"></script>
+</body>
+</html>
