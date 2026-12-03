@@ -470,16 +470,17 @@ app.post('/api/hosts/:id/desktop/key', async (req, res) => {
     scroll_up: 'xdotool click 4 click 4 click 4',
     scroll_down: 'xdotool click 5 click 5 click 5',
     right_click: 'xdotool click 3',
-    backspace: 'xdotool key BackSpace',
-    enter: 'xdotool key Return',
-    escape: 'xdotool key Escape',
-    paste: 'xdotool key ctrl+v',
-    select_all_del: 'xdotool key ctrl+a && sleep 0.05 && xdotool key BackSpace',
-    browser_fullscreen: 'xdotool key F11',
-    win_maximize: 'xdotool key alt+F10',
-    zoom_out: 'xdotool key ctrl+minus',
-    zoom_in: 'xdotool key ctrl+plus',
-    zoom_reset: 'xdotool key ctrl+0'
+    backspace: 'xdotool key --clearmodifiers BackSpace',
+    enter: 'xdotool key --clearmodifiers Return',
+    escape: 'xdotool key --clearmodifiers Escape',
+    paste: 'xdotool key --clearmodifiers ctrl+v',
+    select_all_del: 'xdotool key --clearmodifiers ctrl+a && sleep 0.05 && xdotool key --clearmodifiers BackSpace',
+    browser_fullscreen: 'xdotool key --clearmodifiers F11',
+    win_maximize: 'xdotool key --clearmodifiers alt+F10',
+    zoom_out: 'xdotool key --clearmodifiers ctrl+minus',
+    zoom_in: 'xdotool key --clearmodifiers ctrl+plus',
+    zoom_reset: 'xdotool key --clearmodifiers ctrl+0',
+    reset_input: 'xdotool mouseup 1 mouseup 2 mouseup 3 keyup Shift_L Shift_R Control_L Control_R Alt_L Alt_R'
   };
   const cmd = ACTION_MAP[action];
   if (!cmd) return res.status(400).json({ error: '不支持的快捷操作' });

@@ -102,8 +102,23 @@ function connectVnc() {
     rfb.clipViewport = !state.scaleViewport;
     rfb.dragViewport = state.dragViewport;
     rfb.resizeSession = state.resizeSession && !state.inputFocused;
+    rfb.showDotCursor = true;
     rfb.qualityLevel = 7;
     rfb.compressionLevel = 2;
+
+    // Guard against iOS Safari ghost-touch lockup in noVNC GestureHandler
+    rfb._resetGestureIfStuck = () => {
+      const gh = rfb._gestureHandler;
+      if (gh && (gh._tracked?.length > 0 || gh._ignored?.length > 0 || gh._state === 0)) {
+        gh._tracked = [];
+        gh._ignored = [];
+        gh._waitingRelease = false;
+        gh._state = 127;
+        try {
+          rfb._handleMouseButton(0, 0, 0);
+        } catch {}
+      }
+    };
 
     rfb.addEventListener('connect', () => {
       setStatus('connected', '已连接');
@@ -250,6 +265,25 @@ document.querySelectorAll('[data-action]').forEach((btn) => {
   });
 });
 
+$('btn-reset-mouse').addEventListener('click', async () => {
+  if (state.rfb?._resetGestureIfStuck) {
+    state.rfb._resetGestureIfStuck();
+  }
+  state.dragViewport = false;
+  $('btn-pan-mode').classList.remove('active');
+  $('btn-pan-mode').textContent = '👆 拖动';
+  if (state.rfb) state.rfb.dragViewport = false;
+  try {
+    await api(`/api/hosts/${encodeURIComponent(state.hostId)}/desktop/key`, {
+      method: 'POST',
+      body: { action: 'reset_input' }
+    });
+    showToast('已复位鼠标和触摸状态');
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
 // ---- Mobile Chinese / UTF-8 Text Input Bar ----
 async function sendRemoteText(pressEnter) {
   const input = $('remote-text-input');
@@ -279,10 +313,23 @@ $('text-form').addEventListener('submit', (e) => {
   sendRemoteText(true);
 });
 
-// Auto reconnect when returning to foreground on iPhone
+// Auto reset ghost-touch state on fresh single-finger tap & auto reconnect on foreground
+$('vnc-screen').addEventListener(
+  'touchstart',
+  (ev) => {
+    if (ev.touches && ev.touches.length === 1 && state.rfb?._resetGestureIfStuck) {
+      state.rfb._resetGestureIfStuck();
+    }
+  },
+  { capture: true, passive: true }
+);
+
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && $('status-text').textContent !== '已连接') {
-    connectVnc();
+  if (document.visibilityState === 'visible') {
+    if (state.rfb?._resetGestureIfStuck) state.rfb._resetGestureIfStuck();
+    if ($('status-text').textContent !== '已连接') {
+      connectVnc();
+    }
   }
 });
 
