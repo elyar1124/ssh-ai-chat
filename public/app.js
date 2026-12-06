@@ -9,6 +9,7 @@
     selectedHostId: localStorage.getItem('ssh_ai_host') || null,
     selectedConvId: localStorage.getItem('ssh_ai_conv') || null,
     activeConv: null,
+    activeHandoff: null,
     runningConvIds: new Set(),
     pendingAttachments: [], // [{ path, name, size, isImage, uploading }]
     hostModels: {}, // hostId -> { codex: {...}, agy: {...} }
@@ -303,11 +304,13 @@
         state.runningConvIds.delete(msg.conversationId);
         if (state.activeConv && state.activeConv.id === msg.conversationId) {
           if (msg.remoteSessionId) state.activeConv.remoteSessionId = msg.remoteSessionId;
+          if (msg.handoffState) state.activeHandoff = msg.handoffState;
           const idx = state.activeConv.messages.findIndex((x) => x.id === msg.message.id);
           if (idx !== -1) {
             state.activeConv.messages[idx] = msg.message;
           }
           updateAssistantMessageDom(msg.message);
+          renderComposerMeta();
           updateSendButton();
         }
         refreshConversations();
@@ -473,6 +476,7 @@
     state.selectedConvId = convId;
     localStorage.setItem('ssh_ai_conv', convId);
     state.activeConv = data.conversation;
+    state.activeHandoff = data.handoffState || null;
     state.pendingAttachments = [];
     renderPendingAttachments();
     if (data.running) state.runningConvIds.add(convId);
@@ -552,9 +556,26 @@
     const canSync = Boolean(conv?.remoteSessionId && (conv.agent === 'codex' || conv.agent === 'agy'));
     $('btn-sync-conv').classList.toggle('hidden', !canSync);
     const input = $('prompt-input');
-    if (agent === 'codex') input.placeholder = '给 Codex CLI 发指令（点 + 可传图/传文件）...';
-    else if (agent === 'agy') input.placeholder = '给 Antigravity CLI 发指令（点 + 可传图/传文件）...';
-    else input.placeholder = '输入要在远端执行的 Shell 命令...';
+    const handoff = state.activeHandoff;
+    if (agent === 'codex') {
+      if (handoff?.needed && handoff.mode === 'incremental') {
+        input.placeholder = '给 Codex CLI 发指令（将续接原会话并同步中间记录）...';
+      } else if (handoff?.needed) {
+        input.placeholder = '给 Codex CLI 发指令（将自动接力前文上下文）...';
+      } else {
+        input.placeholder = '给 Codex CLI 发指令（点 + 可传图/传文件）...';
+      }
+    } else if (agent === 'agy') {
+      if (handoff?.needed && handoff.mode === 'incremental') {
+        input.placeholder = '给 Antigravity CLI 发指令（将续接原会话并同步中间记录）...';
+      } else if (handoff?.needed) {
+        input.placeholder = '给 Antigravity CLI 发指令（将自动接力前文上下文）...';
+      } else {
+        input.placeholder = '给 Antigravity CLI 发指令（点 + 可传图/传文件）...';
+      }
+    } else {
+      input.placeholder = '输入要在远端执行的 Shell 命令...';
+    }
   }
 
   document.querySelectorAll('.pill-btn').forEach((btn) => {
@@ -562,15 +583,27 @@
       if (!state.activeConv) return;
       const nextAgent = btn.dataset.agent;
       if (state.activeConv.agent === nextAgent) return;
-      const { conversation } = await api(`/api/conversations/${state.activeConv.id}`, {
+      const { conversation, handoffState } = await api(`/api/conversations/${state.activeConv.id}`, {
         method: 'PATCH',
         body: { agent: nextAgent }
       });
       state.activeConv = conversation;
+      state.activeHandoff = handoffState || null;
       renderTopbar();
       renderComposerMeta();
+      renderMessages(false);
       refreshConversations();
-      showToast(`已切换为 ${nextAgent === 'agy' ? 'Antigravity CLI' : nextAgent === 'shell' ? 'Shell 模式' : 'Codex CLI'}`);
+
+      const agentLabel = nextAgent === 'agy' ? 'Antigravity CLI' : nextAgent === 'shell' ? 'Shell 模式' : 'Codex CLI';
+      if (handoffState?.needed && handoffState.mode === 'incremental') {
+        showToast(`已切回 ${agentLabel}（将续接原会话并同步中间记录）`);
+      } else if (handoffState?.needed && handoffState.mode === 'full') {
+        showToast(`已切换为 ${agentLabel}（下一条消息将自动接力上下文）`);
+      } else if (handoffState?.mode === 'native') {
+        showToast(`已切回 ${agentLabel}（继续原有会话）`);
+      } else {
+        showToast(`已切换为 ${agentLabel}`);
+      }
     });
   });
 
@@ -879,10 +912,11 @@
     }
 
     container.innerHTML = '';
-    const agent = conv.agent || 'codex';
+    const fallbackAgent = conv.agent || 'codex';
     const hostId = conv.hostId;
-    const agentName = agent === 'agy' ? 'Antigravity' : agent === 'shell' ? 'Shell' : 'Codex';
-    const avatarText = agent === 'agy' ? 'AG' : agent === 'shell' ? '$_' : 'CX';
+
+    const agentLabelOf = (a) => (a === 'agy' ? 'Antigravity' : a === 'shell' ? 'Shell' : 'Codex');
+    const avatarTextOf = (a) => (a === 'agy' ? 'AG' : a === 'shell' ? '$_' : 'CX');
 
     for (const msg of conv.messages) {
       const row = document.createElement('div');
@@ -894,12 +928,15 @@
         const textHtml = msg.content ? `<div class="msg-bubble-user">${escapeHtml(msg.content)}</div>` : '';
         row.innerHTML = `${attHtml}${textHtml}`;
       } else {
+        const msgAgent = msg.agent || fallbackAgent;
+        const handoffBadge = buildHandoffBadgeHtml(msg.handoff);
         row.innerHTML = `
           <div class="msg-assistant-header">
-            <span class="assistant-avatar ${agent}">${avatarText}</span>
-            <span>${agentName}</span>
+            <span class="assistant-avatar ${msgAgent}">${avatarTextOf(msgAgent)}</span>
+            <span>${agentLabelOf(msgAgent)}</span>
+            ${handoffBadge}
           </div>
-          <div class="msg-assistant-body">${buildAssistantInnerHtml(msg, agent, hostId)}</div>
+          <div class="msg-assistant-body">${buildAssistantInnerHtml(msg, msgAgent, hostId)}</div>
         `;
       }
       container.appendChild(row);
@@ -910,11 +947,22 @@
     }
   }
 
+  function buildHandoffBadgeHtml(handoff) {
+    if (!handoff) return '';
+    const nameMap = { codex: 'Codex', agy: 'Antigravity', shell: 'Shell' };
+    const fromText = Array.isArray(handoff.fromAgents) && handoff.fromAgents.length
+      ? handoff.fromAgents.map((a) => nameMap[a] || a).join(' / ')
+      : '前文';
+    const prefix = handoff.mode === 'incremental' ? '增量接力自' : '接力自';
+    const count = handoff.messageCount ? `（已交接 ${handoff.messageCount} 条记录）` : '';
+    return `<span class="handoff-badge" title="${escapeHtml(`${prefix} ${fromText}${count}`)}">🔄 ${escapeHtml(prefix)} ${escapeHtml(fromText)}</span>`;
+  }
+
   function updateAssistantMessageDom(msg) {
     const container = $('messages-container');
     const wasNearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 140;
     const row = container.querySelector(`.msg-row[data-msg-id="${msg.id}"]`);
-    const agent = state.activeConv?.agent || 'codex';
+    const agent = msg.agent || state.activeConv?.agent || 'codex';
     const hostId = state.activeConv?.hostId;
 
     if (row) {
@@ -2079,21 +2127,37 @@
   $('btn-chat-opts').addEventListener('click', openChatSettings);
   $('btn-open-chat-settings').addEventListener('click', openChatSettings);
 
+  $('cs-agent').addEventListener('change', () => {
+    const c = state.activeConv;
+    if (!c) return;
+    const nextAgent = $('cs-agent').value;
+    const savedModel = nextAgent === c.agent
+      ? (c.options?.model || '')
+      : (c.agentOptions?.[nextAgent]?.model || '');
+    const savedSid = nextAgent === c.agent
+      ? (c.remoteSessionId || '')
+      : (c.agentSessions?.[nextAgent]?.sessionId || '');
+    $('cs-model').value = savedModel;
+    $('cs-session-id').textContent = savedSid || (c.messages?.length ? '尚未建立（发送将自动接力上下文）' : '尚未建立');
+  });
+
   $('btn-reset-session').addEventListener('click', async () => {
     if (!state.activeConv) return;
-    const { conversation } = await api(`/api/conversations/${state.activeConv.id}`, {
+    const { conversation, handoffState } = await api(`/api/conversations/${state.activeConv.id}`, {
       method: 'PATCH',
-      body: { remoteSessionId: null }
+      body: { remoteSessionId: null, resetContext: true }
     });
     state.activeConv = conversation;
-    $('cs-session-id').textContent = '已重置（下一条消息将开启新上下文）';
+    state.activeHandoff = handoffState || null;
+    $('cs-session-id').textContent = '已重置（下一条消息将开启全新上下文）';
+    renderComposerMeta();
     showToast('已重置远端会话上下文');
   });
 
   $('chat-settings-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!state.activeConv) return;
-    const { conversation } = await api(`/api/conversations/${state.activeConv.id}`, {
+    const { conversation, handoffState } = await api(`/api/conversations/${state.activeConv.id}`, {
       method: 'PATCH',
       body: {
         title: $('cs-title').value.trim() || '新对话',
@@ -2106,9 +2170,11 @@
       }
     });
     state.activeConv = conversation;
+    state.activeHandoff = handoffState || null;
     $('chat-settings-modal').classList.add('hidden');
     renderTopbar();
     renderComposerMeta();
+    renderMessages(false);
     refreshConversations();
     showToast('对话设置已保存');
   });

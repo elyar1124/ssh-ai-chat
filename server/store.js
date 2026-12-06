@@ -199,8 +199,12 @@ class Store {
       agent,
       cwd: String(input.cwd || host.defaultCwd || '~').trim() || '~',
       remoteSessionId: null,
+      agentSessions: {},
+      agentOptions: {},
+      contextFloorIndex: 0,
       options: {
         model: String(input.options?.model || '').trim(),
+        effort: String(input.options?.effort || '').trim(),
         agyMode: input.options?.agyMode || 'auto',
         autoApprove: input.options?.autoApprove !== false
       },
@@ -208,7 +212,116 @@ class Store {
       createdAt: now,
       updatedAt: now
     };
+    if (agent === 'codex' || agent === 'agy') {
+      conv.agentOptions[agent] = {
+        model: conv.options.model,
+        effort: conv.options.effort
+      };
+    }
     this.state.conversations.push(conv);
+    this._save();
+    return conv;
+  }
+
+  ensureAgentState(conv) {
+    if (!conv) return conv;
+    if (!conv.agentSessions || typeof conv.agentSessions !== 'object') {
+      conv.agentSessions = {};
+    }
+    if (!conv.agentOptions || typeof conv.agentOptions !== 'object') {
+      conv.agentOptions = {};
+    }
+    if (typeof conv.contextFloorIndex !== 'number' || Number.isNaN(conv.contextFloorIndex)) {
+      conv.contextFloorIndex = 0;
+    }
+    if (!conv.options || typeof conv.options !== 'object') {
+      conv.options = { model: '', effort: '', agyMode: 'auto', autoApprove: true };
+    }
+    if (conv.agent === 'codex' || conv.agent === 'agy') {
+      if (conv.remoteSessionId && !conv.agentSessions[conv.agent]) {
+        conv.agentSessions[conv.agent] = {
+          sessionId: conv.remoteSessionId,
+          lastSyncedIndex: Array.isArray(conv.messages) ? conv.messages.length : 0
+        };
+      }
+      if (!conv.agentOptions[conv.agent]) {
+        conv.agentOptions[conv.agent] = {
+          model: conv.options.model || '',
+          effort: conv.options.effort || ''
+        };
+      }
+    }
+    return conv;
+  }
+
+  getHandoffState(conv, msgCount = null) {
+    if (!conv) {
+      return { needed: false, mode: 'fresh', fromIndex: 0, resumeSessionId: null, pendingCount: 0 };
+    }
+    this.ensureAgentState(conv);
+    const agent = conv.agent || 'codex';
+    const total = msgCount === null ? (conv.messages?.length || 0) : msgCount;
+    if (agent !== 'codex' && agent !== 'agy') {
+      return { needed: false, mode: 'shell', fromIndex: total, resumeSessionId: null, pendingCount: 0 };
+    }
+
+    const floor = Math.max(0, Math.min(total, Number(conv.contextFloorIndex) || 0));
+    const slot = conv.agentSessions[agent] || null;
+    if (slot && slot.sessionId) {
+      const synced = Math.max(floor, Math.min(total, Number(slot.lastSyncedIndex) || 0));
+      if (synced < total) {
+        return {
+          needed: true,
+          mode: 'incremental',
+          fromIndex: synced,
+          resumeSessionId: slot.sessionId,
+          pendingCount: total - synced
+        };
+      }
+      return {
+        needed: false,
+        mode: 'native',
+        fromIndex: total,
+        resumeSessionId: slot.sessionId,
+        pendingCount: 0
+      };
+    }
+
+    const startIdx = Math.max(floor, Math.min(total, Number(slot?.lastSyncedIndex) || 0));
+    if (startIdx < total) {
+      return {
+        needed: true,
+        mode: 'full',
+        fromIndex: startIdx,
+        resumeSessionId: null,
+        pendingCount: total - startIdx
+      };
+    }
+    return {
+      needed: false,
+      mode: 'fresh',
+      fromIndex: total,
+      resumeSessionId: null,
+      pendingCount: 0
+    };
+  }
+
+  markAgentSynced(convId, agent, sessionId, syncedIndex) {
+    const conv = this.getConversation(convId);
+    if (!conv || (agent !== 'codex' && agent !== 'agy')) return null;
+    this.ensureAgentState(conv);
+    const prev = conv.agentSessions[agent] || {};
+    const finalSessionId = sessionId || prev.sessionId || null;
+    if (!finalSessionId) return conv;
+
+    conv.agentSessions[agent] = {
+      sessionId: finalSessionId,
+      lastSyncedIndex: Math.max(Number(syncedIndex) || 0, Number(conv.contextFloorIndex) || 0)
+    };
+    if (conv.agent === agent) {
+      conv.remoteSessionId = finalSessionId;
+    }
+    conv.updatedAt = Date.now();
     this._save();
     return conv;
   }
@@ -216,18 +329,87 @@ class Store {
   updateConversation(id, patch) {
     const conv = this.getConversation(id);
     if (!conv) return null;
+    this.ensureAgentState(conv);
+
     if (patch.title !== undefined) conv.title = String(patch.title).trim();
+
+    let agentSwitched = false;
+    const prevAgent = conv.agent;
+    const prevModel = conv.options?.model || '';
+
     if (patch.agent !== undefined && ['agy', 'codex', 'shell'].includes(patch.agent)) {
       if (conv.agent !== patch.agent) {
+        agentSwitched = true;
+        // Backfill legacy assistant messages with the previous agent before switching
+        for (const m of conv.messages) {
+          if (m.role === 'assistant' && !m.agent) {
+            m.agent = prevAgent;
+          }
+        }
+        // Save previous agent's model/effort preference
+        if (prevAgent === 'codex' || prevAgent === 'agy') {
+          conv.agentOptions[prevAgent] = {
+            model: conv.options?.model || '',
+            effort: conv.options?.effort || ''
+          };
+          if (conv.remoteSessionId && !conv.agentSessions[prevAgent]) {
+            conv.agentSessions[prevAgent] = {
+              sessionId: conv.remoteSessionId,
+              lastSyncedIndex: conv.messages.length
+            };
+          }
+        }
+
         conv.agent = patch.agent;
-        conv.remoteSessionId = null; // reset session when switching agent engine
+
+        // Restore target agent's native session (if any) and model/effort options
+        if (patch.agent === 'codex' || patch.agent === 'agy') {
+          conv.remoteSessionId = conv.agentSessions[patch.agent]?.sessionId || null;
+          const savedOpts = conv.agentOptions[patch.agent] || { model: '', effort: '' };
+          conv.options = {
+            ...(conv.options || {}),
+            model: savedOpts.model || '',
+            effort: savedOpts.effort || ''
+          };
+        } else {
+          conv.remoteSessionId = null;
+        }
       }
     }
+
     if (patch.cwd !== undefined) conv.cwd = String(patch.cwd).trim() || '~';
-    if (patch.remoteSessionId !== undefined) conv.remoteSessionId = patch.remoteSessionId;
-    if (patch.options) {
-      conv.options = { ...(conv.options || {}), ...patch.options };
+
+    // Explicit context reset (e.g. clicking "重置远端会话上下文")
+    if (patch.resetContext === true || (patch.remoteSessionId === null && !agentSwitched)) {
+      conv.remoteSessionId = null;
+      conv.agentSessions = {};
+      conv.contextFloorIndex = conv.messages.length;
+    } else if (patch.remoteSessionId !== undefined && patch.remoteSessionId !== null) {
+      conv.remoteSessionId = patch.remoteSessionId;
+      if (conv.agent === 'codex' || conv.agent === 'agy') {
+        const existing = conv.agentSessions[conv.agent] || { lastSyncedIndex: conv.contextFloorIndex || 0 };
+        conv.agentSessions[conv.agent] = {
+          sessionId: patch.remoteSessionId,
+          lastSyncedIndex: existing.lastSyncedIndex
+        };
+      }
     }
+
+    if (patch.options) {
+      const nextOpts = { ...patch.options };
+      // If user changed agent in the same settings form without editing model, don't carry old agent's model over
+      if (agentSwitched && nextOpts.model !== undefined && nextOpts.model === prevModel) {
+        delete nextOpts.model;
+      }
+      conv.options = { ...(conv.options || {}), ...nextOpts };
+      if (conv.agent === 'codex' || conv.agent === 'agy') {
+        conv.agentOptions[conv.agent] = {
+          model: conv.options.model || '',
+          effort: conv.options.effort || ''
+        };
+      }
+    }
+
     conv.updatedAt = Date.now();
     this._save();
     return conv;
@@ -239,6 +421,9 @@ class Store {
     const msg = {
       id: message.id || `msg_${crypto.randomBytes(5).toString('hex')}`,
       role: message.role,
+      agent: message.agent || (message.role === 'assistant' ? (conv.agent || 'codex') : undefined),
+      model: message.model || undefined,
+      handoff: message.handoff || null,
       content: message.content || '',
       thinking: message.thinking || '',
       tools: Array.isArray(message.tools) ? message.tools : [],
@@ -288,6 +473,7 @@ class Store {
     const mappedMsgs = (detail.messages || []).map((m, idx) => ({
       id: m.id || `sync_${idx}`,
       role: m.role === 'user' ? 'user' : 'assistant',
+      agent: m.role === 'user' ? undefined : detail.agent,
       content: m.content || '',
       thinking: m.thinking || '',
       tools: Array.isArray(m.tools) ? m.tools : [],
@@ -301,6 +487,7 @@ class Store {
     }));
 
     if (conv) {
+      this.ensureAgentState(conv);
       conv.title = detail.title || conv.title;
       conv.cwd = detail.cwd || conv.cwd;
       if (detail.model) conv.options = { ...(conv.options || {}), model: detail.model };
@@ -309,6 +496,14 @@ class Store {
       if (mappedMsgs.length >= conv.messages.length || mappedMsgs.length > 0) {
         conv.messages = mappedMsgs;
       }
+      conv.agentSessions[detail.agent] = {
+        sessionId: detail.sessionId,
+        lastSyncedIndex: conv.messages.length
+      };
+      conv.agentOptions[detail.agent] = {
+        model: conv.options?.model || '',
+        effort: conv.options?.effort || ''
+      };
       conv.updatedAt = mappedMsgs.length
         ? Math.max(now, mappedMsgs[mappedMsgs.length - 1].createdAt || 0)
         : now;
@@ -324,6 +519,19 @@ class Store {
       agent: detail.agent,
       cwd: detail.cwd || '~',
       remoteSessionId: detail.sessionId,
+      agentSessions: {
+        [detail.agent]: {
+          sessionId: detail.sessionId,
+          lastSyncedIndex: mappedMsgs.length
+        }
+      },
+      agentOptions: {
+        [detail.agent]: {
+          model: detail.model || '',
+          effort: detail.effort || ''
+        }
+      },
+      contextFloorIndex: 0,
       options: {
         model: detail.model || '',
         effort: detail.effort || '',

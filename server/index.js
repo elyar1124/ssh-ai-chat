@@ -10,7 +10,7 @@ import { WebSocketServer } from 'ws';
 
 import { store } from './store.js';
 import { testHost, openPtyShell, parseSshCommand, connectSSH, execOnce } from './sshManager.js';
-import { runAgentTurn } from './agentRunner.js';
+import { runAgentTurn, buildHandoffContext } from './agentRunner.js';
 import {
   listDirectory,
   uploadFile,
@@ -347,8 +347,16 @@ app.get('/api/hosts/:id/remote-sessions', async (req, res) => {
   if (!host) return res.status(404).json({ error: '主机不存在' });
   try {
     const sessions = await listRemoteSessions(host);
-    const existing = store.state.conversations.filter((c) => c.hostId === host.id && c.remoteSessionId);
-    const map = new Map(existing.map((c) => [`${c.agent}:${c.remoteSessionId}`, c.id]));
+    const map = new Map();
+    for (const c of store.state.conversations) {
+      if (c.hostId !== host.id) continue;
+      if (c.remoteSessionId) map.set(`${c.agent}:${c.remoteSessionId}`, c.id);
+      if (c.agentSessions && typeof c.agentSessions === 'object') {
+        for (const [ag, info] of Object.entries(c.agentSessions)) {
+          if (info?.sessionId) map.set(`${ag}:${info.sessionId}`, c.id);
+        }
+      }
+    }
     const enriched = sessions.map((s) => ({
       ...s,
       importedConvId: map.get(`${s.agent}:${s.sessionId}`) || null
@@ -411,13 +419,13 @@ app.get('/api/conversations/:id', (req, res) => {
   const conv = store.getConversation(req.params.id);
   if (!conv) return res.status(404).json({ error: '对话不存在' });
   const running = activeRuns.has(conv.id);
-  res.json({ conversation: conv, running });
+  res.json({ conversation: conv, running, handoffState: store.getHandoffState(conv) });
 });
 
 app.patch('/api/conversations/:id', (req, res) => {
   const conv = store.updateConversation(req.params.id, req.body || {});
   if (!conv) return res.status(404).json({ error: '对话不存在' });
-  res.json({ conversation: conv });
+  res.json({ conversation: conv, handoffState: store.getHandoffState(conv) });
 });
 
 app.delete('/api/conversations/:id', (req, res) => {
@@ -685,6 +693,16 @@ chatWss.on('connection', (ws) => {
         return;
       }
 
+      const turnAgent = conv.agent || 'codex';
+      const turnModel = conv.options?.model || '';
+      const historySnapshot = conv.messages.slice();
+      const handoffState = store.getHandoffState(conv, historySnapshot.length);
+      const handoff = buildHandoffContext({
+        conversation: conv,
+        historyMessages: historySnapshot,
+        handoffState
+      });
+
       const userMsg = store.appendMessage(conversationId, {
         role: 'user',
         content: text,
@@ -694,6 +712,9 @@ chatWss.on('connection', (ws) => {
 
       const assistantMsg = store.appendMessage(conversationId, {
         role: 'assistant',
+        agent: turnAgent,
+        model: turnModel || undefined,
+        handoff: handoff?.meta || null,
         content: '',
         thinking: '',
         tools: [],
@@ -717,7 +738,7 @@ chatWss.on('connection', (ws) => {
       const flushUpdate = () => {
         if (!latestState) return;
         lastEmit = Date.now();
-        if (latestState.remoteSessionId && latestState.remoteSessionId !== conv.remoteSessionId) {
+        if (latestState.remoteSessionId && latestState.remoteSessionId !== conv.remoteSessionId && conv.agent === turnAgent) {
           store.updateConversation(conversationId, { remoteSessionId: latestState.remoteSessionId });
         }
         store.updateMessage(conversationId, assistantMsg.id, {
@@ -743,6 +764,7 @@ chatWss.on('connection', (ws) => {
         conversation: conv,
         prompt: text,
         attachments: safeAttachments,
+        handoffText: handoff?.text || '',
         onUpdate(st) {
           latestState = st;
           const now = Date.now();
@@ -766,8 +788,17 @@ chatWss.on('connection', (ws) => {
           }
           activeRuns.delete(conversationId);
 
-          if (finalState.remoteSessionId) {
-            store.updateConversation(conversationId, { remoteSessionId: finalState.remoteSessionId });
+          const effectiveSessionId =
+            finalState.remoteSessionId ||
+            handoffState.resumeSessionId ||
+            (conv.agent === turnAgent ? conv.remoteSessionId : null);
+
+          if ((turnAgent === 'codex' || turnAgent === 'agy') && effectiveSessionId) {
+            if (finalState.status === 'done' || (finalState.content && finalState.content.trim())) {
+              store.markAgentSynced(conversationId, turnAgent, effectiveSessionId, conv.messages.length);
+            } else if (conv.agent === turnAgent) {
+              store.updateConversation(conversationId, { remoteSessionId: effectiveSessionId });
+            }
           }
 
           const saved = store.updateMessage(conversationId, assistantMsg.id, {
@@ -785,7 +816,8 @@ chatWss.on('connection', (ws) => {
             type: 'turn.completed',
             conversationId,
             message: saved,
-            remoteSessionId: finalState.remoteSessionId || conv.remoteSessionId
+            remoteSessionId: effectiveSessionId || conv.remoteSessionId,
+            handoffState: store.getHandoffState(conv)
           });
         }
       });

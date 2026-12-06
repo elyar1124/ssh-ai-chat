@@ -27,9 +27,206 @@ function enrichPromptWithAttachments(prompt, attachments = []) {
   return prompt ? `${header}\n\n${prompt}` : header;
 }
 
-function buildAgyCommand(prompt, conv) {
+const MAX_HANDOFF_CHARS = 12000;
+
+function agentDisplayName(agent) {
+  if (agent === 'agy') return 'Antigravity';
+  if (agent === 'shell') return 'Shell';
+  return 'Codex';
+}
+
+function clipText(str, maxLen) {
+  const s = String(str || '').trim();
+  if (!s || s.length <= maxLen) return s;
+  const headLen = Math.floor(maxLen * 0.65);
+  const tailLen = Math.max(0, maxLen - headLen - 28);
+  const omitted = s.length - headLen - tailLen;
+  return `${s.slice(0, headLen)}\n...[已省略 ${omitted} 字符]...\n${tailLen > 0 ? s.slice(-tailLen) : ''}`;
+}
+
+function formatMessageForHandoff(msg, fallbackAgent) {
+  if (msg.role === 'user') {
+    const lines = ['[用户]'];
+    if (msg.content && msg.content.trim()) {
+      lines.push(clipText(msg.content, 2200));
+    }
+    if (Array.isArray(msg.attachments) && msg.attachments.length > 0) {
+      const attLines = msg.attachments
+        .filter((a) => a && a.path)
+        .map((a) => `- 上传${a.isImage ? '图片' : '文件'}: ${a.name || a.path} (${a.path})`);
+      if (attLines.length) lines.push(attLines.join('\n'));
+    }
+    return lines.join('\n');
+  }
+
+  const msgAgent = msg.agent || fallbackAgent || 'codex';
+  const lines = [`[${agentDisplayName(msgAgent)}]`];
+
+  if (Array.isArray(msg.tools) && msg.tools.length > 0) {
+    const toolLines = msg.tools.slice(0, 6).map((t) => {
+      const name = t.name || 'Tool';
+      const detail = name === 'File Change' && t.input
+        ? clipText(String(t.input).replace(/\s+/g, ' '), 200)
+        : clipText(String(t.title || t.input || '').replace(/\s+/g, ' '), 140);
+      const st = t.status && t.status !== 'done' ? ` [${t.status}]` : '';
+      return `- 工具 ${name}: ${detail}${st}`;
+    });
+    if (msg.tools.length > 6) {
+      toolLines.push(`- ... 其余 ${msg.tools.length - 6} 次工具调用`);
+    }
+    lines.push(toolLines.join('\n'));
+  }
+
+  if (msg.content && msg.content.trim()) {
+    const limit = msgAgent === 'shell' ? 1400 : 2800;
+    lines.push(clipText(msg.content, limit));
+  }
+
+  if (msg.error && msg.error.trim() && !msg.content?.trim()) {
+    lines.push(`[执行错误: ${clipText(msg.error, 400)}]`);
+  }
+
+  if (Array.isArray(msg.files) && msg.files.length > 0) {
+    const fileLines = msg.files
+      .filter((f) => f && f.path)
+      .slice(0, 8)
+      .map((f) => `- 产物文件: ${f.name || f.path} (${f.path})`);
+    if (fileLines.length) lines.push(fileLines.join('\n'));
+  }
+
+  return lines.join('\n');
+}
+
+/**
+ * Build a budget-bounded cross-agent handoff prompt from conversation history.
+ * Returns { text, meta } or null if no handoff is needed.
+ */
+export function buildHandoffContext({ conversation, historyMessages, handoffState }) {
+  if (!handoffState || !handoffState.needed) return null;
+  const targetAgent = conversation?.agent || 'codex';
+  if (targetAgent !== 'codex' && targetAgent !== 'agy') return null;
+
+  const list = Array.isArray(historyMessages) ? historyMessages : [];
+  const slice = list.slice(Math.max(0, Number(handoffState.fromIndex) || 0));
+
+  const meaningful = slice.filter((m) => {
+    if (!m) return false;
+    if (m.role === 'user') {
+      return Boolean((m.content && m.content.trim()) || (m.attachments && m.attachments.length > 0));
+    }
+    return Boolean(
+      (m.content && m.content.trim()) ||
+      (m.tools && m.tools.length > 0) ||
+      (m.files && m.files.length > 0)
+    );
+  });
+
+  if (meaningful.length === 0) return null;
+
+  const fromAgentSet = new Set();
+  const fileMap = new Map();
+
+  for (const m of meaningful) {
+    if (m.role === 'assistant') {
+      const a = m.agent || 'codex';
+      if (a !== targetAgent || handoffState.mode === 'full') {
+        fromAgentSet.add(a);
+      }
+    }
+    if (Array.isArray(m.attachments)) {
+      for (const a of m.attachments) {
+        if (a?.path) fileMap.set(a.path, a.name || a.path);
+      }
+    }
+    if (Array.isArray(m.files)) {
+      for (const f of m.files) {
+        if (f?.path) fileMap.set(f.path, f.name || f.path);
+      }
+    }
+  }
+
+  const fromAgents = Array.from(fromAgentSet);
+  const fromLabel = fromAgents.length
+    ? fromAgents.map(agentDisplayName).join(' / ')
+    : '之前的会话';
+
+  const formatted = meaningful.map((m) => formatMessageForHandoff(m, fromAgents[0] || 'codex'));
+
+  // Pack from newest to oldest within MAX_HANDOFF_CHARS budget
+  const selected = [];
+  let used = 0;
+  let firstSelectedIdx = formatted.length;
+
+  for (let i = formatted.length - 1; i >= 0; i--) {
+    const block = formatted[i];
+    const cost = block.length + 2;
+    if (selected.length > 0 && used + cost > MAX_HANDOFF_CHARS) {
+      break;
+    }
+    selected.push(block);
+    used += cost;
+    firstSelectedIdx = i;
+  }
+  selected.reverse();
+
+  // For full handoff, preserve the original user goal if it fell outside the sliding window
+  const headerBlocks = [];
+  if (firstSelectedIdx > 0) {
+    if (handoffState.mode === 'full') {
+      const firstUserIdx = meaningful.findIndex((m) => m.role === 'user');
+      if (firstUserIdx !== -1 && firstUserIdx < firstSelectedIdx) {
+        const goalText = clipText(meaningful[firstUserIdx].content || '', 900);
+        if (goalText) {
+          headerBlocks.push(`[原始任务目标]\n${goalText}`);
+        }
+      }
+    }
+    const omittedCount = firstSelectedIdx;
+    headerBlocks.push(`...（此前省略 ${omittedCount} 条较早记录）...`);
+  }
+
+  const fileEntries = Array.from(fileMap.entries()).slice(-10);
+  const fileSection = fileEntries.length > 0
+    ? `\n\n[会话涉及的远端文件]\n${fileEntries.map(([p, name]) => `- ${name}: ${p}`).join('\n')}`
+    : '';
+
+  const transcript = [...headerBlocks, ...selected].join('\n\n');
+  const cwd = conversation?.cwd || '~';
+  const isIncremental = handoffState.mode === 'incremental';
+
+  const text = isIncremental
+    ? [
+        '[跨 Agent 增量接力上下文]',
+        `在你上次回复之后，用户切换到了 ${fromLabel} 并进行了以下交互（工作目录: ${cwd}）。`,
+        '请结合你原有的会话记忆与下方新增记录无缝继续响应用户最新消息，无需复述本段交接说明。',
+        '',
+        '<新增交互记录>',
+        transcript,
+        '</新增交互记录>'
+      ].join('\n') + fileSection
+    : [
+        '[跨 Agent 会话接力上下文]',
+        `你正在接手同一对话中此前由 ${fromLabel} 进行的会话（工作目录: ${cwd}）。`,
+        '请基于以下历史记录无缝继续，不要重复已完成的工作，也无需向用户复述本段交接说明。',
+        '',
+        '<历史对话记录>',
+        transcript,
+        '</历史对话记录>'
+      ].join('\n') + fileSection;
+
+  return {
+    text,
+    meta: {
+      mode: handoffState.mode,
+      fromAgents,
+      messageCount: meaningful.length,
+      includedCount: selected.length
+    }
+  };
+}
+
+function buildAgyCommand(conv) {
   const opts = conv.options || {};
-  const b64 = Buffer.from(prompt, 'utf8').toString('base64');
   const flags = ['-p "$PROMPT"', '--output-format', 'stream-json'];
 
   if (conv.remoteSessionId) {
@@ -47,7 +244,7 @@ function buildAgyCommand(prompt, conv) {
     flags.push('--effort', opts.effort);
   }
 
-  return `${envPrelude(conv.cwd)}; PROMPT=$(printf '%s' '${b64}' | base64 -d); agy ${flags.join(' ')}`;
+  return `${envPrelude(conv.cwd)}; PROMPT=$(cat); agy ${flags.join(' ')} </dev/null`;
 }
 
 function buildCodexCommand(conv, attachments = []) {
@@ -467,7 +664,15 @@ function handleAgyLine(line, turn) {
   }
 }
 
-export function runAgentTurn({ hostConfig, conversation, prompt, attachments = [], onUpdate, onComplete }) {
+export function runAgentTurn({
+  hostConfig,
+  conversation,
+  prompt,
+  attachments = [],
+  handoffText = '',
+  onUpdate,
+  onComplete
+}) {
   const agent = conversation.agent || 'codex';
   const turn = createTurnState(onUpdate);
   const turnStartedAt = Date.now();
@@ -476,12 +681,19 @@ export function runAgentTurn({ hostConfig, conversation, prompt, attachments = [
   let stdin = null;
 
   if (agent === 'codex') {
-    const finalPrompt = enrichPromptWithAttachments(prompt, attachments);
+    const userPayload = enrichPromptWithAttachments(prompt, attachments);
+    const finalPrompt = handoffText
+      ? `${handoffText}\n\n[用户最新消息]\n${userPayload}`
+      : userPayload;
     cmd = buildCodexCommand(conversation, attachments);
     stdin = finalPrompt;
   } else if (agent === 'agy') {
-    const finalPrompt = enrichPromptWithAttachments(prompt, attachments);
-    cmd = buildAgyCommand(finalPrompt, conversation);
+    const userPayload = enrichPromptWithAttachments(prompt, attachments);
+    const finalPrompt = handoffText
+      ? `${handoffText}\n\n[用户最新消息]\n${userPayload}`
+      : userPayload;
+    cmd = buildAgyCommand(conversation);
+    stdin = finalPrompt;
   } else {
     cmd = buildShellCommand(prompt, conversation);
   }
