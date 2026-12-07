@@ -10,7 +10,7 @@ import { WebSocketServer } from 'ws';
 
 import { store } from './store.js';
 import { testHost, openPtyShell, parseSshCommand, connectSSH, execOnce } from './sshManager.js';
-import { runAgentTurn, buildHandoffContext } from './agentRunner.js';
+import { runAgentTurn, buildHandoffContext, buildSteerPrefix } from './agentRunner.js';
 import {
   listDirectory,
   uploadFile,
@@ -400,10 +400,30 @@ app.post('/api/conversations/:id/sync', async (req, res) => {
   }
 });
 
+// ---- Runtime State for Active Runs & Prompt Queues ----
+const activeRuns = new Map(); // conversationId -> { handle, messageId }
+const pendingQueues = new Map(); // conversationId -> [{ id, prompt, attachments, createdAt }]
+const MAX_QUEUE_PER_CONV = 20;
+
+function getQueue(conversationId) {
+  return pendingQueues.get(conversationId) || [];
+}
+
+function getRuntimeMeta() {
+  const queueCounts = new Map();
+  for (const [cid, list] of pendingQueues.entries()) {
+    if (list.length > 0) queueCounts.set(cid, list.length);
+  }
+  return {
+    runningIds: new Set(activeRuns.keys()),
+    queueCounts
+  };
+}
+
 // ---- Conversation APIs ----
 app.get('/api/conversations', (req, res) => {
   const hostId = req.query.hostId ? String(req.query.hostId) : null;
-  res.json({ conversations: store.listConversations(hostId) });
+  res.json({ conversations: store.listConversations(hostId, getRuntimeMeta()) });
 });
 
 app.post('/api/conversations', (req, res) => {
@@ -419,7 +439,34 @@ app.get('/api/conversations/:id', (req, res) => {
   const conv = store.getConversation(req.params.id);
   if (!conv) return res.status(404).json({ error: '对话不存在' });
   const running = activeRuns.has(conv.id);
-  res.json({ conversation: conv, running, handoffState: store.getHandoffState(conv) });
+  if (req.query.markRead !== '0' && !running) {
+    const prevRead = Number(conv.lastReadAt) || 0;
+    store.markConversationRead(conv.id);
+    if (conv.lastReadAt && conv.lastReadAt !== prevRead) {
+      broadcastChat({
+        type: 'conversation.read',
+        conversationId: conv.id,
+        lastReadAt: conv.lastReadAt
+      });
+    }
+  }
+  res.json({
+    conversation: conv,
+    running,
+    queue: getQueue(conv.id),
+    handoffState: store.getHandoffState(conv)
+  });
+});
+
+app.post('/api/conversations/:id/read', (req, res) => {
+  const conv = store.markConversationRead(req.params.id);
+  if (!conv) return res.status(404).json({ error: '对话不存在' });
+  broadcastChat({
+    type: 'conversation.read',
+    conversationId: conv.id,
+    lastReadAt: conv.lastReadAt
+  });
+  res.json({ ok: true, lastReadAt: conv.lastReadAt });
 });
 
 app.patch('/api/conversations/:id', (req, res) => {
@@ -434,6 +481,7 @@ app.delete('/api/conversations/:id', (req, res) => {
     run.handle.abort();
     activeRuns.delete(req.params.id);
   }
+  pendingQueues.delete(req.params.id);
   const ok = store.deleteConversation(req.params.id);
   if (!ok) return res.status(404).json({ error: '对话不存在' });
   res.json({ ok: true });
@@ -597,8 +645,6 @@ const chatWss = new WebSocketServer({ noServer: true });
 const termWss = new WebSocketServer({ noServer: true });
 const vncWss = new WebSocketServer({ noServer: true });
 
-// Active agent runs keyed by conversationId
-const activeRuns = new Map();
 // Connected chat WebSockets
 const chatClients = new Set();
 
@@ -609,6 +655,269 @@ function broadcastChat(payload) {
       ws.send(data);
     }
   }
+}
+
+function broadcastQueue(conversationId) {
+  const queue = getQueue(conversationId);
+  broadcastChat({
+    type: 'queue.updated',
+    conversationId,
+    queue,
+    queueCount: queue.length
+  });
+}
+
+function enqueuePrompt(conversationId, prompt, attachments) {
+  let queue = pendingQueues.get(conversationId);
+  if (!queue) {
+    queue = [];
+    pendingQueues.set(conversationId, queue);
+  }
+  if (queue.length >= MAX_QUEUE_PER_CONV) {
+    return null;
+  }
+  const item = {
+    id: `q_${crypto.randomBytes(4).toString('hex')}`,
+    prompt,
+    attachments,
+    createdAt: Date.now()
+  };
+  queue.push(item);
+  broadcastQueue(conversationId);
+  return item;
+}
+
+function shiftNextQueued(conversationId) {
+  const queue = pendingQueues.get(conversationId);
+  if (!queue || queue.length === 0) return null;
+  const next = queue.shift();
+  if (queue.length === 0) {
+    pendingQueues.delete(conversationId);
+  }
+  broadcastQueue(conversationId);
+  return next;
+}
+
+function summarizeInterruptedTurn(finalState) {
+  const parts = [];
+  if (Array.isArray(finalState?.tools) && finalState.tools.length > 0) {
+    const tLines = finalState.tools.slice(0, 5).map((t) => `- ${t.name || 'Tool'}: ${String(t.title || '').slice(0, 100)}`);
+    parts.push(`已执行工具：\n${tLines.join('\n')}`);
+  }
+  if (finalState?.content && finalState.content.trim()) {
+    parts.push(`已输出内容：\n${finalState.content.trim()}`);
+  }
+  return parts.join('\n\n');
+}
+
+function triggerSteer(conversationId, prompt, attachments, originWs = null) {
+  const run = activeRuns.get(conversationId);
+  if (!run) {
+    // Active turn already ended right before steer arrived -> start directly!
+    return startAgentTurn(conversationId, prompt, attachments, originWs, { isSteer: true });
+  }
+  run.pendingSteer = { prompt, attachments, originWs };
+  broadcastChat({
+    type: 'turn.steering',
+    conversationId,
+    messageId: run.messageId
+  });
+  run.handle.abort();
+  return true;
+}
+
+function startAgentTurn(conversationId, text, safeAttachments, originWs = null, opts = {}) {
+  const conv = store.getConversation(conversationId);
+  if (!conv) {
+    originWs?.send(JSON.stringify({ type: 'error', conversationId, error: '对话不存在' }));
+    return false;
+  }
+
+  const hostConfig = store.getHost(conv.hostId);
+  if (!hostConfig) {
+    originWs?.send(JSON.stringify({ type: 'error', conversationId, error: '关联主机不存在' }));
+    return false;
+  }
+
+  const isSteer = Boolean(opts.isSteer);
+  const turnAgent = conv.agent || 'codex';
+  const turnModel = conv.options?.model || '';
+  const historySnapshot = conv.messages.slice();
+  const handoffState = store.getHandoffState(conv, historySnapshot.length);
+  const handoff = buildHandoffContext({
+    conversation: conv,
+    historyMessages: historySnapshot,
+    handoffState
+  });
+  const steerText = isSteer && (turnAgent === 'codex' || turnAgent === 'agy')
+    ? buildSteerPrefix(opts.interruptedSummary || '')
+    : '';
+
+  const userMsg = store.appendMessage(conversationId, {
+    role: 'user',
+    steered: isSteer,
+    content: text,
+    attachments: safeAttachments,
+    status: 'done'
+  });
+
+  const assistantMsg = store.appendMessage(conversationId, {
+    role: 'assistant',
+    agent: turnAgent,
+    model: turnModel || undefined,
+    handoff: handoff?.meta || null,
+    steered: isSteer,
+    content: '',
+    thinking: '',
+    tools: [],
+    files: [],
+    error: '',
+    status: 'streaming'
+  });
+
+  broadcastChat({
+    type: 'turn.started',
+    conversationId,
+    title: conv.title,
+    userMessage: userMsg,
+    assistantMessage: assistantMsg,
+    queueCount: getQueue(conversationId).length
+  });
+
+  let lastEmit = 0;
+  let pendingTimer = null;
+  let latestState = null;
+
+  const flushUpdate = () => {
+    if (!latestState) return;
+    lastEmit = Date.now();
+    if (latestState.remoteSessionId && latestState.remoteSessionId !== conv.remoteSessionId && conv.agent === turnAgent) {
+      store.updateConversation(conversationId, { remoteSessionId: latestState.remoteSessionId });
+    }
+    store.updateMessage(conversationId, assistantMsg.id, {
+      content: latestState.content,
+      thinking: latestState.thinking,
+      tools: latestState.tools,
+      files: latestState.files || [],
+      error: latestState.error,
+      usage: latestState.usage,
+      status: 'streaming'
+    });
+    broadcastChat({
+      type: 'turn.update',
+      conversationId,
+      messageId: assistantMsg.id,
+      remoteSessionId: latestState.remoteSessionId || conv.remoteSessionId,
+      ...latestState
+    });
+  };
+
+  const handle = runAgentTurn({
+    hostConfig,
+    conversation: conv,
+    prompt: text,
+    attachments: safeAttachments,
+    handoffText: handoff?.text || '',
+    steerText,
+    onUpdate(st) {
+      latestState = st;
+      const now = Date.now();
+      if (now - lastEmit >= 70) {
+        if (pendingTimer) {
+          clearTimeout(pendingTimer);
+          pendingTimer = null;
+        }
+        flushUpdate();
+      } else if (!pendingTimer) {
+        pendingTimer = setTimeout(() => {
+          pendingTimer = null;
+          flushUpdate();
+        }, 70);
+      }
+    },
+    onComplete(finalState) {
+      if (pendingTimer) {
+        clearTimeout(pendingTimer);
+        pendingTimer = null;
+      }
+      const currentRun = activeRuns.get(conversationId);
+      const steerReq = currentRun?.pendingSteer || null;
+      activeRuns.delete(conversationId);
+
+      // If this turn was intentionally interrupted by a user Steer, mark it cleanly as 'steered'
+      const resolvedStatus = steerReq ? 'steered' : finalState.status;
+      const resolvedError = steerReq ? '' : finalState.error;
+
+      const effectiveSessionId =
+        finalState.remoteSessionId ||
+        handoffState.resumeSessionId ||
+        (conv.agent === turnAgent ? conv.remoteSessionId : null);
+
+      if ((turnAgent === 'codex' || turnAgent === 'agy') && effectiveSessionId) {
+        if (resolvedStatus === 'done' || (finalState.content && finalState.content.trim())) {
+          store.markAgentSynced(conversationId, turnAgent, effectiveSessionId, conv.messages.length);
+        } else if (conv.agent === turnAgent) {
+          store.updateConversation(conversationId, { remoteSessionId: effectiveSessionId });
+        }
+      }
+
+      const saved = store.updateMessage(conversationId, assistantMsg.id, {
+        content: finalState.content,
+        thinking: finalState.thinking,
+        tools: finalState.tools,
+        files: finalState.files || [],
+        error: resolvedError,
+        usage: finalState.usage,
+        exitCode: finalState.exitCode,
+        status: resolvedStatus
+      });
+
+      store.markTurnFinished(conversationId, resolvedStatus);
+
+      const queueBeforeDispatch = getQueue(conversationId);
+      const willAutoDispatch = !steerReq && resolvedStatus === 'done' && queueBeforeDispatch.length > 0;
+
+      broadcastChat({
+        type: 'turn.completed',
+        conversationId,
+        message: saved,
+        remoteSessionId: effectiveSessionId || conv.remoteSessionId,
+        handoffState: store.getHandoffState(conv),
+        queueCount: queueBeforeDispatch.length,
+        steeringNext: Boolean(steerReq),
+        lastTurnStatus: conv.lastTurnStatus,
+        lastTurnAt: conv.lastTurnAt
+      });
+
+      if (steerReq) {
+        const interruptedSummary = summarizeInterruptedTurn(finalState);
+        setImmediate(() => {
+          if (!activeRuns.has(conversationId) && store.getConversation(conversationId)) {
+            startAgentTurn(conversationId, steerReq.prompt, steerReq.attachments, steerReq.originWs, {
+              isSteer: true,
+              interruptedSummary
+            });
+          }
+        });
+        return;
+      }
+
+      // Automatically dispatch the next queued prompt when a turn completes normally
+      if (willAutoDispatch) {
+        const next = shiftNextQueued(conversationId);
+        if (next) {
+          setImmediate(() => {
+            if (!activeRuns.has(conversationId) && store.getConversation(conversationId)) {
+              startAgentTurn(conversationId, next.prompt, next.attachments, null);
+            }
+          });
+        }
+      }
+    }
+  });
+
+  activeRuns.set(conversationId, { handle, messageId: assistantMsg.id, pendingSteer: null });
+  return true;
 }
 
 server.on('upgrade', (req, socket, head) => {
@@ -668,6 +977,77 @@ chatWss.on('connection', (ws) => {
       return;
     }
 
+    if (msg.type === 'conversation.read') {
+      const convId = msg.conversationId;
+      if (!convId) return;
+      const conv = store.markConversationRead(convId);
+      if (conv) {
+        broadcastChat({
+          type: 'conversation.read',
+          conversationId: conv.id,
+          lastReadAt: conv.lastReadAt
+        });
+      }
+      return;
+    }
+
+    if (msg.type === 'queue.remove') {
+      const { conversationId, itemId } = msg;
+      const queue = pendingQueues.get(conversationId);
+      if (queue && itemId) {
+        const idx = queue.findIndex((x) => x.id === itemId);
+        if (idx !== -1) {
+          queue.splice(idx, 1);
+          if (queue.length === 0) pendingQueues.delete(conversationId);
+          broadcastQueue(conversationId);
+        }
+      }
+      return;
+    }
+
+    if (msg.type === 'queue.clear') {
+      const { conversationId } = msg;
+      if (conversationId && pendingQueues.has(conversationId)) {
+        pendingQueues.delete(conversationId);
+        broadcastQueue(conversationId);
+      }
+      return;
+    }
+
+    if (msg.type === 'queue.run_next') {
+      const { conversationId } = msg;
+      if (!conversationId || activeRuns.has(conversationId)) return;
+      const next = shiftNextQueued(conversationId);
+      if (next) {
+        startAgentTurn(conversationId, next.prompt, next.attachments, ws);
+      }
+      return;
+    }
+
+    if (msg.type === 'queue.steer') {
+      const { conversationId, itemId } = msg;
+      const queue = pendingQueues.get(conversationId);
+      if (!queue || !itemId) return;
+      const idx = queue.findIndex((x) => x.id === itemId);
+      if (idx === -1) return;
+      const [item] = queue.splice(idx, 1);
+      if (queue.length === 0) pendingQueues.delete(conversationId);
+      broadcastQueue(conversationId);
+      triggerSteer(conversationId, item.prompt, item.attachments || [], ws);
+      return;
+    }
+
+    if (msg.type === 'steer') {
+      const { conversationId, prompt, attachments } = msg;
+      const text = String(prompt || '').trim();
+      const safeAttachments = Array.isArray(attachments)
+        ? attachments.filter((a) => a && a.path && a.name).slice(0, 12)
+        : [];
+      if (!conversationId || (!text && safeAttachments.length === 0)) return;
+      triggerSteer(conversationId, text, safeAttachments, ws);
+      return;
+    }
+
     if (msg.type === 'send') {
       const { conversationId, prompt, attachments } = msg;
       const text = String(prompt || '').trim();
@@ -677,152 +1057,14 @@ chatWss.on('connection', (ws) => {
       if (!conversationId || (!text && safeAttachments.length === 0)) return;
 
       if (activeRuns.has(conversationId)) {
-        ws.send(JSON.stringify({ type: 'error', conversationId, error: '当前对话正在执行中，请等待完成或先点击停止' }));
-        return;
-      }
-
-      const conv = store.getConversation(conversationId);
-      if (!conv) {
-        ws.send(JSON.stringify({ type: 'error', conversationId, error: '对话不存在' }));
-        return;
-      }
-
-      const hostConfig = store.getHost(conv.hostId);
-      if (!hostConfig) {
-        ws.send(JSON.stringify({ type: 'error', conversationId, error: '关联主机不存在' }));
-        return;
-      }
-
-      const turnAgent = conv.agent || 'codex';
-      const turnModel = conv.options?.model || '';
-      const historySnapshot = conv.messages.slice();
-      const handoffState = store.getHandoffState(conv, historySnapshot.length);
-      const handoff = buildHandoffContext({
-        conversation: conv,
-        historyMessages: historySnapshot,
-        handoffState
-      });
-
-      const userMsg = store.appendMessage(conversationId, {
-        role: 'user',
-        content: text,
-        attachments: safeAttachments,
-        status: 'done'
-      });
-
-      const assistantMsg = store.appendMessage(conversationId, {
-        role: 'assistant',
-        agent: turnAgent,
-        model: turnModel || undefined,
-        handoff: handoff?.meta || null,
-        content: '',
-        thinking: '',
-        tools: [],
-        files: [],
-        error: '',
-        status: 'streaming'
-      });
-
-      broadcastChat({
-        type: 'turn.started',
-        conversationId,
-        title: conv.title,
-        userMessage: userMsg,
-        assistantMessage: assistantMsg
-      });
-
-      let lastEmit = 0;
-      let pendingTimer = null;
-      let latestState = null;
-
-      const flushUpdate = () => {
-        if (!latestState) return;
-        lastEmit = Date.now();
-        if (latestState.remoteSessionId && latestState.remoteSessionId !== conv.remoteSessionId && conv.agent === turnAgent) {
-          store.updateConversation(conversationId, { remoteSessionId: latestState.remoteSessionId });
+        const queued = enqueuePrompt(conversationId, text, safeAttachments);
+        if (!queued) {
+          ws.send(JSON.stringify({ type: 'error', conversationId, error: `追问队列已满（最多 ${MAX_QUEUE_PER_CONV} 条）` }));
         }
-        store.updateMessage(conversationId, assistantMsg.id, {
-          content: latestState.content,
-          thinking: latestState.thinking,
-          tools: latestState.tools,
-          files: latestState.files || [],
-          error: latestState.error,
-          usage: latestState.usage,
-          status: 'streaming'
-        });
-        broadcastChat({
-          type: 'turn.update',
-          conversationId,
-          messageId: assistantMsg.id,
-          remoteSessionId: latestState.remoteSessionId || conv.remoteSessionId,
-          ...latestState
-        });
-      };
+        return;
+      }
 
-      const handle = runAgentTurn({
-        hostConfig,
-        conversation: conv,
-        prompt: text,
-        attachments: safeAttachments,
-        handoffText: handoff?.text || '',
-        onUpdate(st) {
-          latestState = st;
-          const now = Date.now();
-          if (now - lastEmit >= 70) {
-            if (pendingTimer) {
-              clearTimeout(pendingTimer);
-              pendingTimer = null;
-            }
-            flushUpdate();
-          } else if (!pendingTimer) {
-            pendingTimer = setTimeout(() => {
-              pendingTimer = null;
-              flushUpdate();
-            }, 70);
-          }
-        },
-        onComplete(finalState) {
-          if (pendingTimer) {
-            clearTimeout(pendingTimer);
-            pendingTimer = null;
-          }
-          activeRuns.delete(conversationId);
-
-          const effectiveSessionId =
-            finalState.remoteSessionId ||
-            handoffState.resumeSessionId ||
-            (conv.agent === turnAgent ? conv.remoteSessionId : null);
-
-          if ((turnAgent === 'codex' || turnAgent === 'agy') && effectiveSessionId) {
-            if (finalState.status === 'done' || (finalState.content && finalState.content.trim())) {
-              store.markAgentSynced(conversationId, turnAgent, effectiveSessionId, conv.messages.length);
-            } else if (conv.agent === turnAgent) {
-              store.updateConversation(conversationId, { remoteSessionId: effectiveSessionId });
-            }
-          }
-
-          const saved = store.updateMessage(conversationId, assistantMsg.id, {
-            content: finalState.content,
-            thinking: finalState.thinking,
-            tools: finalState.tools,
-            files: finalState.files || [],
-            error: finalState.error,
-            usage: finalState.usage,
-            exitCode: finalState.exitCode,
-            status: finalState.status
-          });
-
-          broadcastChat({
-            type: 'turn.completed',
-            conversationId,
-            message: saved,
-            remoteSessionId: effectiveSessionId || conv.remoteSessionId,
-            handoffState: store.getHandoffState(conv)
-          });
-        }
-      });
-
-      activeRuns.set(conversationId, { handle, messageId: assistantMsg.id });
+      startAgentTurn(conversationId, text, safeAttachments, ws);
     }
   });
 });

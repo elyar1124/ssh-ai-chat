@@ -10,6 +10,8 @@
     selectedConvId: localStorage.getItem('ssh_ai_conv') || null,
     activeConv: null,
     activeHandoff: null,
+    activeQueue: [],
+    runningSendMode: 'queue', // 'queue' | 'steer'
     runningConvIds: new Set(),
     pendingAttachments: [], // [{ path, name, size, isImage, uploading }]
     hostModels: {}, // hostId -> { codex: {...}, agy: {...} }
@@ -270,13 +272,58 @@
         return;
       }
 
+      if (msg.type === 'queue.updated') {
+        if (state.activeConv && state.activeConv.id === msg.conversationId) {
+          state.activeQueue = Array.isArray(msg.queue) ? msg.queue : [];
+          renderQueuedPrompts();
+        }
+        const convItem = state.conversations.find((c) => c.id === msg.conversationId);
+        if (convItem) {
+          convItem.queueCount = msg.queueCount ?? (Array.isArray(msg.queue) ? msg.queue.length : 0);
+          convItem.inboxState = computeConvInboxState(convItem);
+          renderConvList();
+        }
+        return;
+      }
+
+      if (msg.type === 'conversation.read') {
+        const convItem = state.conversations.find((c) => c.id === msg.conversationId);
+        if (convItem) {
+          convItem.unread = false;
+          convItem.lastReadAt = msg.lastReadAt || Date.now();
+          convItem.inboxState = computeConvInboxState(convItem);
+          renderConvList();
+        }
+        return;
+      }
+
+      if (msg.type === 'turn.steering') {
+        if (state.activeConv && state.activeConv.id === msg.conversationId) {
+          const lbl = $('running-mode-label');
+          if (lbl) lbl.textContent = '正在转向引导...';
+        }
+        return;
+      }
+
       if (msg.type === 'turn.started') {
         state.runningConvIds.add(msg.conversationId);
+        const convItem = state.conversations.find((c) => c.id === msg.conversationId);
+        if (convItem) {
+          convItem.running = true;
+          convItem.unread = false;
+          if (msg.queueCount !== undefined) convItem.queueCount = msg.queueCount;
+          convItem.inboxState = 'running';
+          renderConvList();
+        }
         if (state.activeConv && state.activeConv.id === msg.conversationId) {
           state.activeConv.title = msg.title || state.activeConv.title;
           state.activeConv.messages.push(msg.userMessage, msg.assistantMessage);
+          const lbl = $('running-mode-label');
+          if (lbl) lbl.textContent = 'AI 执行中';
           renderMessages(true);
           renderTopbar();
+          renderComposerMeta();
+          renderQueuedPrompts();
           updateSendButton();
         }
         refreshConversations();
@@ -302,6 +349,13 @@
 
       if (msg.type === 'turn.completed') {
         state.runningConvIds.delete(msg.conversationId);
+        const isViewingActive = Boolean(
+          state.activeConv &&
+          state.activeConv.id === msg.conversationId &&
+          state.activeTab === 'chat' &&
+          document.visibilityState === 'visible'
+        );
+
         if (state.activeConv && state.activeConv.id === msg.conversationId) {
           if (msg.remoteSessionId) state.activeConv.remoteSessionId = msg.remoteSessionId;
           if (msg.handoffState) state.activeHandoff = msg.handoffState;
@@ -309,9 +363,26 @@
           if (idx !== -1) {
             state.activeConv.messages[idx] = msg.message;
           }
+          if (!msg.steeringNext) {
+            state.runningSendMode = 'queue';
+          }
           updateAssistantMessageDom(msg.message);
           renderComposerMeta();
+          renderQueuedPrompts();
           updateSendButton();
+          if (isViewingActive && !msg.steeringNext) {
+            sendConversationRead(msg.conversationId);
+          }
+        } else if (!msg.steeringNext && (msg.message?.status === 'done' || msg.message?.status === 'error')) {
+          const other = state.conversations.find((c) => c.id === msg.conversationId);
+          const label = other?.title || '后台对话';
+          if (msg.message.status === 'error') {
+            showToast(`⚠️ 「${label}」执行出错`);
+          } else if (msg.queueCount > 0) {
+            showToast(`⏳ 「${label}」完成一轮，继续执行队列...`);
+          } else {
+            showToast(`✅ 「${label}」已完成回复`);
+          }
         }
         refreshConversations();
       }
@@ -325,6 +396,26 @@
     };
   }
 
+  function sendConversationRead(convId) {
+    if (!convId) return;
+    if (state.chatWs && state.chatWs.readyState === 1) {
+      try {
+        state.chatWs.send(JSON.stringify({ type: 'conversation.read', conversationId: convId }));
+      } catch {}
+    } else {
+      api(`/api/conversations/${encodeURIComponent(convId)}/read`, { method: 'POST' }).catch(() => {});
+    }
+  }
+
+  function markActiveConversationReadIfVisible() {
+    if (!state.activeConv || state.activeTab !== 'chat' || document.visibilityState !== 'visible') return;
+    if (state.runningConvIds.has(state.activeConv.id)) return;
+    const item = state.conversations.find((c) => c.id === state.activeConv.id);
+    if (item && item.unread) {
+      sendConversationRead(state.activeConv.id);
+    }
+  }
+
   // Reconnect immediately when returning to the app on iOS/mobile or recovering network
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
@@ -335,6 +426,9 @@
       }
       if (state.activeConv && state.runningConvIds.has(state.activeConv.id)) {
         selectConversation(state.activeConv.id).catch(() => {});
+      } else {
+        markActiveConversationReadIfVisible();
+        refreshConversations().catch(() => {});
       }
     }
   });
@@ -404,6 +498,71 @@
   }
 
   // ---- Conversations Rendering & Management ----
+  function computeConvInboxState(c) {
+    if (c.running || state.runningConvIds.has(c.id)) return 'running';
+    if (c.unread && c.lastTurnStatus === 'error') return 'error';
+    if (c.unread && c.lastTurnStatus === 'done') return 'done';
+    if (Number(c.queueCount) > 0) return 'paused_queue';
+    return 'idle';
+  }
+
+  function renderInboxIndicators() {
+    let runningCount = 0;
+    let unreadCount = 0;
+    let otherRunning = 0;
+    let otherDone = 0;
+    let otherError = 0;
+
+    for (const c of state.conversations) {
+      const st = computeConvInboxState(c);
+      const isOther = c.id !== state.selectedConvId;
+      if (st === 'running') {
+        runningCount++;
+        if (isOther) otherRunning++;
+      } else if (st === 'error') {
+        unreadCount++;
+        if (isOther) otherError++;
+      } else if (st === 'done') {
+        unreadCount++;
+        if (isOther) otherDone++;
+      }
+    }
+
+    const summaryEl = $('inbox-summary');
+    if (summaryEl) {
+      const parts = [];
+      if (runningCount > 0) parts.push(`${runningCount} 运行中`);
+      if (unreadCount > 0) parts.push(`${unreadCount} 未读`);
+      if (parts.length > 0) {
+        summaryEl.textContent = parts.join(' · ');
+        summaryEl.classList.remove('hidden');
+      } else {
+        summaryEl.classList.add('hidden');
+      }
+    }
+
+    const dotEl = $('menu-inbox-dot');
+    if (dotEl) {
+      const totalOther = otherError + otherRunning + otherDone;
+      dotEl.className = 'menu-inbox-dot';
+      if (totalOther === 0) {
+        dotEl.classList.add('hidden');
+        dotEl.textContent = '';
+      } else {
+        if (otherError > 0) dotEl.classList.add('error');
+        else if (otherRunning > 0) dotEl.classList.add('running');
+        else dotEl.classList.add('done');
+
+        if (totalOther > 1) {
+          dotEl.classList.add('has-count');
+          dotEl.textContent = totalOther > 9 ? '9+' : String(totalOther);
+        } else {
+          dotEl.textContent = '';
+        }
+      }
+    }
+  }
+
   async function refreshConversations() {
     const host = getSelectedHost();
     if (!host) {
@@ -413,12 +572,17 @@
     }
     const data = await api(`/api/conversations?hostId=${encodeURIComponent(host.id)}`);
     state.conversations = data.conversations || [];
+    for (const c of state.conversations) {
+      if (c.running) state.runningConvIds.add(c.id);
+      else state.runningConvIds.delete(c.id);
+    }
     renderConvList();
   }
 
   function renderConvList() {
     const container = $('conv-list');
     container.innerHTML = '';
+    renderInboxIndicators();
 
     if (state.conversations.length === 0) {
       container.innerHTML = `<div style="padding:12px;color:var(--text-muted);font-size:13px;">暂无对话，点击右上角「+ 新对话」开始</div>`;
@@ -428,11 +592,29 @@
     for (const c of state.conversations) {
       const active = c.id === state.selectedConvId;
       const agentLabel = c.agent === 'agy' ? 'AGY' : c.agent === 'shell' ? 'Shell' : 'Codex';
+      const inboxState = computeConvInboxState(c);
+      const qCount = Number(c.queueCount) || 0;
+
+      let pillHtml = '';
+      if (inboxState === 'running') {
+        pillHtml = `<span class="conv-status-pill running">${qCount > 0 ? `执行中·排队${qCount}` : '执行中'}</span>`;
+      } else if (inboxState === 'error') {
+        pillHtml = `<span class="conv-status-pill error">出错</span>`;
+      } else if (inboxState === 'done') {
+        pillHtml = `<span class="conv-status-pill done">新回复</span>`;
+      } else if (inboxState === 'paused_queue') {
+        pillHtml = `<span class="conv-status-pill paused_queue">队列 ${qCount}</span>`;
+      }
+
       const el = document.createElement('div');
       el.className = `list-item ${active ? 'active' : ''}`;
       el.innerHTML = `
+        <span class="conv-status-dot ${inboxState}"></span>
         <div class="list-item-main">
-          <div class="list-item-title">${escapeHtml(c.title || '新对话')}</div>
+          <div class="conv-title-row">
+            <div class="list-item-title">${escapeHtml(c.title || '新对话')}</div>
+            ${pillHtml}
+          </div>
           <div class="list-item-sub">${agentLabel} · ${escapeHtml(c.cwd || '~')}</div>
         </div>
         <button class="item-action-btn" data-del-conv="${c.id}" title="删除">🗑</button>
@@ -477,14 +659,23 @@
     localStorage.setItem('ssh_ai_conv', convId);
     state.activeConv = data.conversation;
     state.activeHandoff = data.handoffState || null;
+    state.activeQueue = Array.isArray(data.queue) ? data.queue : [];
+    state.runningSendMode = 'queue';
     state.pendingAttachments = [];
     renderPendingAttachments();
     if (data.running) state.runningConvIds.add(convId);
     else state.runningConvIds.delete(convId);
 
+    const convItem = state.conversations.find((c) => c.id === convId);
+    if (convItem && !data.running) {
+      convItem.unread = false;
+      convItem.inboxState = computeConvInboxState(convItem);
+    }
+
     renderConvList();
     renderTopbar();
     renderComposerMeta();
+    renderQueuedPrompts();
     renderMessages(true);
     updateSendButton();
   }
@@ -522,6 +713,36 @@
     badge.textContent = agent === 'agy' ? 'AGY' : agent === 'shell' ? 'Shell' : 'Codex';
   }
 
+  const PERMISSION_MODES = [
+    {
+      id: 'plan',
+      pill: '📋 只读规划',
+      name: '📋 只读 / 规划模式',
+      desc: '只查看、分析代码与出方案，不修改文件，也不执行破坏性命令。',
+      flags: 'Codex: read-only · AGY: --mode plan'
+    },
+    {
+      id: 'safe',
+      pill: '🛡️ 沙箱编辑',
+      name: '🛡️ 沙箱编辑模式',
+      desc: '允许在当前工作目录内安全编辑文件，限制越权写入与高危命令。',
+      flags: 'Codex: workspace-write · AGY: accept-edits + sandbox'
+    },
+    {
+      id: 'full',
+      pill: '⚡ 全自动',
+      name: '⚡ 全自动放行（默认）',
+      desc: '跳过权限确认与沙箱限制，全程自动执行（适合可信开发机/沙箱）。',
+      flags: 'Codex: bypass-sandbox · AGY: skip-permissions'
+    }
+  ];
+
+  function resolvePermissionMode(opts = {}) {
+    if (['plan', 'safe', 'full'].includes(opts?.permissionMode)) return opts.permissionMode;
+    if (opts?.autoApprove === false) return opts?.agyMode === 'plan' ? 'plan' : 'safe';
+    return 'full';
+  }
+
   function renderComposerMeta() {
     const conv = state.activeConv;
     const agent = conv?.agent || 'codex';
@@ -530,8 +751,10 @@
     });
 
     const modelPill = $('btn-model-pill');
+    const permPill = $('btn-perm-pill');
     if (agent === 'shell') {
       modelPill.classList.add('hidden');
+      permPill?.classList.add('hidden');
     } else {
       modelPill.classList.remove('hidden');
       const m = conv?.options?.model || '';
@@ -550,6 +773,14 @@
         if (found?.name) label = found.name;
       }
       modelPill.textContent = `🤖 ${label}${eff ? ` · ${eff}` : ''}`;
+
+      if (permPill) {
+        const perm = resolvePermissionMode(conv?.options);
+        const cfg = PERMISSION_MODES.find((p) => p.id === perm) || PERMISSION_MODES[2];
+        permPill.classList.remove('hidden', 'plan', 'safe', 'full');
+        permPill.classList.add(perm);
+        permPill.textContent = cfg.pill;
+      }
     }
 
     $('btn-cwd-pill').textContent = `📁 ${conv?.cwd || '~'}`;
@@ -557,7 +788,12 @@
     $('btn-sync-conv').classList.toggle('hidden', !canSync);
     const input = $('prompt-input');
     const handoff = state.activeHandoff;
-    if (agent === 'codex') {
+    const isRunning = Boolean(conv && state.runningConvIds.has(conv.id));
+    if (isRunning) {
+      input.placeholder = state.runningSendMode === 'steer'
+        ? '输入引导指令，发送后将立即中止当前轮并转向...'
+        : '当前执行中，输入内容可加入追问队列...';
+    } else if (agent === 'codex') {
       if (handoff?.needed && handoff.mode === 'incremental') {
         input.placeholder = '给 Codex CLI 发指令（将续接原会话并同步中间记录）...';
       } else if (handoff?.needed) {
@@ -848,6 +1084,10 @@
       `);
     }
 
+    if (msg.status === 'steered') {
+      parts.push(`<div class="msg-steered-note">↪ 本轮已由后续引导指令提前中止并转向</div>`);
+    }
+
     if (msg.error) {
       parts.push(`<div class="msg-error-box">${escapeHtml(msg.error)}</div>`);
     }
@@ -930,10 +1170,12 @@
       } else {
         const msgAgent = msg.agent || fallbackAgent;
         const handoffBadge = buildHandoffBadgeHtml(msg.handoff);
+        const steerBadge = msg.steered ? `<span class="steer-badge">🎯 中途引导</span>` : '';
         row.innerHTML = `
           <div class="msg-assistant-header">
             <span class="assistant-avatar ${msgAgent}">${avatarTextOf(msgAgent)}</span>
             <span>${agentLabelOf(msgAgent)}</span>
+            ${steerBadge}
             ${handoffBadge}
           </div>
           <div class="msg-assistant-body">${buildAssistantInnerHtml(msg, msgAgent, hostId)}</div>
@@ -1003,13 +1245,159 @@
     }
   });
 
+  // ---- Queued Follow-Up Prompts UI ----
+  function renderQueuedPrompts() {
+    const wrap = $('queued-prompts');
+    if (!wrap) return;
+    const conv = state.activeConv;
+    const list = state.activeQueue || [];
+    if (!conv || list.length === 0) {
+      wrap.classList.add('hidden');
+      wrap.innerHTML = '';
+      return;
+    }
+
+    const isRunning = state.runningConvIds.has(conv.id);
+    wrap.classList.remove('hidden');
+
+    const titleText = isRunning
+      ? `⏳ 追问队列（${list.length} 条，本轮完成后自动发送）`
+      : `⏸️ 队列已暂停（${list.length} 条待发送）`;
+
+    const runBtn = !isRunning
+      ? `<button type="button" class="queued-action-btn primary" data-q-run="1">▶ 继续发送</button>`
+      : '';
+
+    const itemsHtml = list.map((item, idx) => {
+      const attCount = Array.isArray(item.attachments) ? item.attachments.length : 0;
+      const preview = (item.prompt || '').replace(/\s+/g, ' ').trim() || (attCount > 0 ? `[发送 ${attCount} 个附件]` : '');
+      const attBadge = attCount > 0 ? `<span class="queued-item-att">📎${attCount}</span>` : '';
+      const steerBtn = isRunning
+        ? `<button type="button" class="queued-steer-btn" data-q-steer="${escapeHtml(item.id)}" title="立即发出引导（中止当前轮并优先执行此条）">🎯 引导</button>`
+        : `<button type="button" class="queued-steer-btn" data-q-steer="${escapeHtml(item.id)}" title="立即发送此条">▶ 发送</button>`;
+      return `
+        <div class="queued-item" data-q-id="${escapeHtml(item.id)}">
+          <span class="queued-item-num">${idx + 1}</span>
+          <span class="queued-item-text">${escapeHtml(preview)}</span>
+          ${attBadge}
+          <div class="queued-item-btns">
+            ${steerBtn}
+            <button type="button" class="queued-icon-btn" data-q-edit="${escapeHtml(item.id)}" title="拉回输入框编辑">✎</button>
+            <button type="button" class="queued-icon-btn" data-q-remove="${escapeHtml(item.id)}" title="移出队列">✕</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    wrap.innerHTML = `
+      <div class="queued-header">
+        <span>${titleText}</span>
+        <div class="queued-header-actions">
+          ${runBtn}
+          <button type="button" class="queued-action-btn" data-q-clear="1">清空</button>
+        </div>
+      </div>
+      <div class="queued-list">${itemsHtml}</div>
+    `;
+
+    wrap.querySelector('[data-q-run]')?.addEventListener('click', () => {
+      if (!state.chatWs || state.chatWs.readyState !== 1) {
+        connectChatWs(true);
+        showToast('连接正在恢复，请稍后再试');
+        return;
+      }
+      state.chatWs.send(JSON.stringify({ type: 'queue.run_next', conversationId: conv.id }));
+    });
+
+    wrap.querySelector('[data-q-clear]')?.addEventListener('click', () => {
+      state.chatWs?.send(JSON.stringify({ type: 'queue.clear', conversationId: conv.id }));
+    });
+
+    wrap.querySelectorAll('[data-q-steer]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!state.chatWs || state.chatWs.readyState !== 1) {
+          connectChatWs(true);
+          showToast('连接正在恢复，请稍后再试');
+          return;
+        }
+        state.chatWs.send(JSON.stringify({
+          type: 'queue.steer',
+          conversationId: conv.id,
+          itemId: btn.dataset.qSteer
+        }));
+        showToast(isRunning ? '🎯 正在中止当前轮并立即引导转向...' : '正在发送该条消息...');
+      });
+    });
+
+    wrap.querySelectorAll('[data-q-remove]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.chatWs?.send(JSON.stringify({
+          type: 'queue.remove',
+          conversationId: conv.id,
+          itemId: btn.dataset.qRemove
+        }));
+      });
+    });
+
+    wrap.querySelectorAll('[data-q-edit]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const item = list.find((x) => x.id === btn.dataset.qEdit);
+        if (!item) return;
+        const input = $('prompt-input');
+        input.value = item.prompt || '';
+        autoResizeInput();
+        input.focus();
+        if (Array.isArray(item.attachments) && item.attachments.length > 0) {
+          for (const att of item.attachments) {
+            if (!state.pendingAttachments.some((p) => p.path === att.path)) {
+              state.pendingAttachments.push({ ...att, uploading: false });
+            }
+          }
+          renderPendingAttachments();
+        }
+        state.chatWs?.send(JSON.stringify({
+          type: 'queue.remove',
+          conversationId: conv.id,
+          itemId: item.id
+        }));
+        showToast('已拉回输入框编辑');
+      });
+    });
+  }
+
   // ---- Composer Send & Stop ----
+  document.querySelectorAll('.running-mode-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.runningMode === 'steer' ? 'steer' : 'queue';
+      state.runningSendMode = next;
+      updateSendButton();
+      renderComposerMeta();
+      $('prompt-input')?.focus();
+    });
+  });
+
   function updateSendButton() {
-    const isRunning = state.activeConv && state.runningConvIds.has(state.activeConv.id);
-    const btn = $('btn-send');
-    btn.classList.toggle('running', Boolean(isRunning));
-    $('icon-send').classList.toggle('hidden', Boolean(isRunning));
-    $('icon-stop').classList.toggle('hidden', !isRunning);
+    const isRunning = Boolean(state.activeConv && state.runningConvIds.has(state.activeConv.id));
+    const isSteerMode = isRunning && state.runningSendMode === 'steer';
+    const isQueueMode = isRunning && !isSteerMode;
+    const stopBtn = $('btn-stop');
+    const sendBtn = $('btn-send');
+    const modeBar = $('running-mode-bar');
+
+    stopBtn?.classList.toggle('hidden', !isRunning);
+    modeBar?.classList.toggle('hidden', !isRunning);
+    document.querySelectorAll('.running-mode-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.runningMode === state.runningSendMode);
+    });
+
+    sendBtn.classList.toggle('queue-mode', isQueueMode);
+    sendBtn.classList.toggle('steer-mode', isSteerMode);
+    $('icon-send').classList.toggle('hidden', isRunning);
+    $('icon-queue')?.classList.toggle('hidden', !isQueueMode);
+    $('icon-steer')?.classList.toggle('hidden', !isSteerMode);
+    const label = isSteerMode ? '立即发出引导' : isQueueMode ? '加入追问队列' : '发送';
+    sendBtn.title = label;
+    sendBtn.setAttribute('aria-label', label);
   }
 
   function autoResizeInput() {
@@ -1028,15 +1416,18 @@
     }
   });
 
+  function abortActiveRun() {
+    if (!state.activeConv) return;
+    const convId = state.activeConv.id;
+    if (!state.runningConvIds.has(convId)) return;
+    state.chatWs?.send(JSON.stringify({ type: 'abort', conversationId: convId }));
+    showToast('正在停止执行...');
+  }
+
   function sendPrompt() {
     if (!state.activeConv) return;
     const convId = state.activeConv.id;
-
-    if (state.runningConvIds.has(convId)) {
-      state.chatWs?.send(JSON.stringify({ type: 'abort', conversationId: convId }));
-      showToast('正在停止执行...');
-      return;
-    }
+    const isRunning = state.runningConvIds.has(convId);
 
     if (state.pendingAttachments.some((a) => a.uploading)) {
       showToast('附件还在上传中，请稍候...');
@@ -1052,7 +1443,16 @@
       isImage
     }));
 
-    if (!text && attachments.length === 0) return;
+    if (!text && attachments.length === 0) {
+      if (isRunning) {
+        showToast(
+          state.runningSendMode === 'steer'
+            ? '请输入引导指令后再发送，或点红色按钮直接停止'
+            : '输入内容可加入追问队列，或点红色按钮停止'
+        );
+      }
+      return;
+    }
 
     if (!state.chatWs || state.chatWs.readyState !== 1) {
       connectChatWs();
@@ -1065,15 +1465,34 @@
     state.pendingAttachments = [];
     renderPendingAttachments();
 
+    if (isRunning && state.runningSendMode === 'steer') {
+      state.runningSendMode = 'queue';
+      updateSendButton();
+      renderComposerMeta();
+      state.chatWs.send(JSON.stringify({
+        type: 'steer',
+        conversationId: convId,
+        prompt: text,
+        attachments
+      }));
+      showToast('🎯 正在中止当前轮并立即引导转向...');
+      return;
+    }
+
     state.chatWs.send(JSON.stringify({
       type: 'send',
       conversationId: convId,
       prompt: text,
       attachments
     }));
+
+    if (isRunning) {
+      showToast('已加入追问队列，本轮完成后自动发送');
+    }
   }
 
   $('btn-send').addEventListener('click', sendPrompt);
+  $('btn-stop')?.addEventListener('click', abortActiveRun);
 
   // ---- Mode Switch (Chat <-> Files <-> Terminal) ----
   function switchTab(tab) {
@@ -1086,7 +1505,9 @@
     $('files-view').classList.toggle('active', tab === 'files');
     $('terminal-view').classList.toggle('active', tab === 'terminal');
 
-    if (tab === 'files') {
+    if (tab === 'chat') {
+      markActiveConversationReadIfVisible();
+    } else if (tab === 'files') {
       const host = getSelectedHost();
       const target = state.filesDir || state.activeConv?.cwd || host?.defaultCwd || '~';
       loadFilesDir(target);
@@ -2111,6 +2532,49 @@
     }
   });
 
+  // ---- Permission Mode Picker Modal ----
+  function renderPermPicker() {
+    const conv = state.activeConv;
+    if (!conv) return;
+    const current = resolvePermissionMode(conv.options);
+    const listEl = $('perm-options-list');
+    listEl.innerHTML = PERMISSION_MODES.map((m) => {
+      const active = m.id === current;
+      return `
+        <button type="button" class="model-option ${active ? 'active' : ''}" data-perm-mode="${m.id}">
+          <div class="model-option-main">
+            <div class="model-option-name">${escapeHtml(m.name)}</div>
+            <div class="perm-option-desc">${escapeHtml(m.desc)}</div>
+            <div class="perm-option-flags">${escapeHtml(m.flags)}</div>
+          </div>
+          ${active ? '<span class="model-check">✓</span>' : ''}
+        </button>
+      `;
+    }).join('');
+
+    listEl.querySelectorAll('[data-perm-mode]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const nextMode = btn.dataset.permMode;
+        const { conversation, handoffState } = await api(`/api/conversations/${conv.id}`, {
+          method: 'PATCH',
+          body: { options: { permissionMode: nextMode } }
+        });
+        state.activeConv = conversation;
+        if (handoffState) state.activeHandoff = handoffState;
+        renderComposerMeta();
+        $('perm-modal').classList.add('hidden');
+        const cfg = PERMISSION_MODES.find((p) => p.id === nextMode);
+        showToast(`权限模式已切换为：${cfg?.pill || nextMode}`);
+      });
+    });
+  }
+
+  $('btn-perm-pill')?.addEventListener('click', () => {
+    if (!state.activeConv) return;
+    renderPermPicker();
+    $('perm-modal').classList.remove('hidden');
+  });
+
   // ---- Chat Settings Modal ----
   function openChatSettings() {
     if (!state.activeConv) return;
@@ -2119,7 +2583,7 @@
     $('cs-agent').value = c.agent || 'codex';
     $('cs-cwd').value = c.cwd || '~';
     $('cs-model').value = c.options?.model || '';
-    $('cs-auto-approve').checked = c.options?.autoApprove !== false;
+    $('cs-perm-mode').value = resolvePermissionMode(c.options);
     $('cs-session-id').textContent = c.remoteSessionId || '尚未建立';
     $('chat-settings-modal').classList.remove('hidden');
   }
@@ -2165,7 +2629,7 @@
         cwd: $('cs-cwd').value.trim() || '~',
         options: {
           model: $('cs-model').value.trim(),
-          autoApprove: $('cs-auto-approve').checked
+          permissionMode: $('cs-perm-mode').value
         }
       }
     });

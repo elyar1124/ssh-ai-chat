@@ -146,9 +146,10 @@ export function buildHandoffContext({ conversation, historyMessages, handoffStat
   }
 
   const fromAgents = Array.from(fromAgentSet);
+  const sameAgentRecovery = fromAgents.length === 0;
   const fromLabel = fromAgents.length
     ? fromAgents.map(agentDisplayName).join(' / ')
-    : '之前的会话';
+    : agentDisplayName(targetAgent);
 
   const formatted = meaningful.map((m) => formatMessageForHandoff(m, fromAgents[0] || 'codex'));
 
@@ -196,8 +197,10 @@ export function buildHandoffContext({ conversation, historyMessages, handoffStat
 
   const text = isIncremental
     ? [
-        '[跨 Agent 增量接力上下文]',
-        `在你上次回复之后，用户切换到了 ${fromLabel} 并进行了以下交互（工作目录: ${cwd}）。`,
+        sameAgentRecovery ? '[会话增量同步上下文]' : '[跨 Agent 增量接力上下文]',
+        sameAgentRecovery
+          ? `以下是此前尚未同步到当前会话的交互记录（工作目录: ${cwd}）。`
+          : `在你上次回复之后，用户切换到了 ${fromLabel} 并进行了以下交互（工作目录: ${cwd}）。`,
         '请结合你原有的会话记忆与下方新增记录无缝继续响应用户最新消息，无需复述本段交接说明。',
         '',
         '<新增交互记录>',
@@ -225,17 +228,30 @@ export function buildHandoffContext({ conversation, historyMessages, handoffStat
   };
 }
 
-function buildAgyCommand(conv) {
+export function resolvePermissionMode(opts = {}) {
+  if (['plan', 'safe', 'full'].includes(opts?.permissionMode)) {
+    return opts.permissionMode;
+  }
+  if (opts?.autoApprove === false) {
+    return opts?.agyMode === 'plan' ? 'plan' : 'safe';
+  }
+  return 'full';
+}
+
+export function buildAgyCommand(conv) {
   const opts = conv.options || {};
+  const permMode = resolvePermissionMode(opts);
   const flags = ['-p "$PROMPT"', '--output-format', 'stream-json'];
 
   if (conv.remoteSessionId) {
     flags.push('--conversation', shellSingleQuote(conv.remoteSessionId));
   }
-  if (opts.autoApprove !== false) {
+  if (permMode === 'plan') {
+    flags.push('--mode', 'plan');
+  } else if (permMode === 'safe') {
+    flags.push('--mode', 'accept-edits', '--sandbox');
+  } else {
     flags.push('--dangerously-skip-permissions');
-  } else if (opts.agyMode && ['auto', 'accept-edits', 'plan'].includes(opts.agyMode)) {
-    flags.push('--mode', opts.agyMode);
   }
   if (opts.model) {
     flags.push('--model', shellSingleQuote(opts.model));
@@ -247,11 +263,18 @@ function buildAgyCommand(conv) {
   return `${envPrelude(conv.cwd)}; PROMPT=$(cat); agy ${flags.join(' ')} </dev/null`;
 }
 
-function buildCodexCommand(conv, attachments = []) {
+export function buildCodexCommand(conv, attachments = []) {
   const opts = conv.options || {};
+  const permMode = resolvePermissionMode(opts);
   const commonFlags = ['--json', '--skip-git-repo-check'];
 
-  if (opts.autoApprove !== false) {
+  if (permMode === 'plan') {
+    commonFlags.push('-c', shellSingleQuote('sandbox_mode="read-only"'));
+    commonFlags.push('-c', shellSingleQuote('approval_policy="never"'));
+  } else if (permMode === 'safe') {
+    commonFlags.push('-c', shellSingleQuote('sandbox_mode="workspace-write"'));
+    commonFlags.push('-c', shellSingleQuote('approval_policy="never"'));
+  } else {
     commonFlags.push('--dangerously-bypass-approvals-and-sandbox');
   }
   if (opts.model) {
@@ -664,12 +687,25 @@ function handleAgyLine(line, turn) {
   }
 }
 
+export function buildSteerPrefix(interruptedSummary = '') {
+  const parts = [
+    '[用户中途引导（Steer）]',
+    '用户刚刚主动中止了你上一轮尚未完成的执行，并给出了新的引导/修正指令。请立即调整方向，直接按照下方用户最新引导执行，无需向用户道歉或复述本段说明。'
+  ];
+  const summary = clipText(interruptedSummary, 900);
+  if (summary) {
+    parts.push('', '<被中止轮次的已产出片段>', summary, '</被中止轮次的已产出片段>');
+  }
+  return parts.join('\n');
+}
+
 export function runAgentTurn({
   hostConfig,
   conversation,
   prompt,
   attachments = [],
   handoffText = '',
+  steerText = '',
   onUpdate,
   onComplete
 }) {
@@ -682,15 +718,17 @@ export function runAgentTurn({
 
   if (agent === 'codex') {
     const userPayload = enrichPromptWithAttachments(prompt, attachments);
-    const finalPrompt = handoffText
-      ? `${handoffText}\n\n[用户最新消息]\n${userPayload}`
+    const prefixes = [handoffText, steerText].filter(Boolean);
+    const finalPrompt = prefixes.length
+      ? `${prefixes.join('\n\n')}\n\n[用户最新消息]\n${userPayload}`
       : userPayload;
     cmd = buildCodexCommand(conversation, attachments);
     stdin = finalPrompt;
   } else if (agent === 'agy') {
     const userPayload = enrichPromptWithAttachments(prompt, attachments);
-    const finalPrompt = handoffText
-      ? `${handoffText}\n\n[用户最新消息]\n${userPayload}`
+    const prefixes = [handoffText, steerText].filter(Boolean);
+    const finalPrompt = prefixes.length
+      ? `${prefixes.join('\n\n')}\n\n[用户最新消息]\n${userPayload}`
       : userPayload;
     cmd = buildAgyCommand(conversation);
     stdin = finalPrompt;

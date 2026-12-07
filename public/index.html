@@ -55,9 +55,12 @@
       <!-- Conversations Section -->
       <div class="sidebar-section flex-1">
         <div class="section-header">
-          <span>对话历史</span>
-          <div style="display:flex;gap:8px;align-items:center;">
-            <button id="btn-open-sync" class="text-btn" title="同步电脑端 Codex / AGY 会话">🔄 同步电脑会话</button>
+          <div style="display:flex;align-items:center;gap:6px;min-width:0;">
+            <span>对话历史</span>
+            <span id="inbox-summary" class="inbox-summary hidden"></span>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-shrink:0;">
+            <button id="btn-open-sync" class="text-btn" title="同步电脑端 Codex / AGY 会话">🔄 同步</button>
             <button id="btn-new-chat" class="text-btn">+ 新对话</button>
           </div>
         </div>
@@ -76,12 +79,13 @@
     <main class="main-area">
       <!-- Top Bar -->
       <header class="topbar">
-        <button id="btn-menu" class="icon-btn" aria-label="打开菜单">
+        <button id="btn-menu" class="icon-btn menu-btn-wrap" aria-label="打开菜单">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
             <line x1="3" y1="6" x2="21" y2="6"></line>
             <line x1="3" y1="12" x2="21" y2="12"></line>
             <line x1="3" y1="18" x2="21" y2="18"></line>
           </svg>
+          <span id="menu-inbox-dot" class="menu-inbox-dot hidden"></span>
         </button>
 
         <div class="topbar-center" id="btn-open-chat-settings" role="button" tabindex="0">
@@ -114,11 +118,27 @@
               <button class="pill-btn" data-agent="shell">Shell</button>
             </div>
             <button id="btn-model-pill" class="model-pill" title="点击切换模型与推理强度">🤖 默认模型</button>
+            <button id="btn-perm-pill" class="perm-pill full" title="点击切换执行权限模式">⚡ 全自动</button>
             <button id="btn-usage" class="icon-btn sm" title="查看 Usage 与额度">📊</button>
             <button id="btn-sync-conv" class="icon-btn sm hidden" title="同步电脑端该会话最新消息">🔄</button>
             <button id="btn-cwd-pill" class="cwd-pill" title="点击修改工作目录">📁 ~</button>
             <button id="btn-chat-opts" class="icon-btn sm" title="对话设置">⚙️</button>
           </div>
+
+          <!-- Running Mode Toggle Bar (Queue vs Steer while AI is executing) -->
+          <div id="running-mode-bar" class="running-mode-bar hidden">
+            <div class="running-mode-left">
+              <span class="running-mode-dot"></span>
+              <span id="running-mode-label">AI 执行中</span>
+            </div>
+            <div class="running-mode-switch" role="group" aria-label="运行中发送方式">
+              <button type="button" class="running-mode-btn active" data-running-mode="queue">⏳ 排队</button>
+              <button type="button" class="running-mode-btn" data-running-mode="steer">🎯 引导</button>
+            </div>
+          </div>
+
+          <!-- Queued Follow-Up Prompts Strip -->
+          <div id="queued-prompts" class="queued-prompts hidden"></div>
 
           <!-- Pending Attachments Preview Strip -->
           <div id="pending-attachments" class="pending-attachments hidden"></div>
@@ -146,13 +166,27 @@
               placeholder="给 AI 发指令（自动通过 SSH 执行）..."
               enterkeyhint="send"
             ></textarea>
-            <button id="btn-send" class="send-btn" aria-label="发送">
+            <button type="button" id="btn-stop" class="stop-btn hidden" aria-label="停止执行" title="停止当前执行">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+                <rect x="5" y="5" width="14" height="14" rx="3"></rect>
+              </svg>
+            </button>
+            <button type="button" id="btn-send" class="send-btn" aria-label="发送" title="发送">
               <svg id="icon-send" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
                 <line x1="12" y1="19" x2="12" y2="5"></line>
                 <polyline points="5 12 12 5 19 12"></polyline>
               </svg>
-              <svg id="icon-stop" class="hidden" width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-                <rect x="5" y="5" width="14" height="14" rx="3"></rect>
+              <svg id="icon-queue" class="hidden" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="4" y1="7" x2="14" y2="7"></line>
+                <line x1="4" y1="12" x2="11" y2="12"></line>
+                <line x1="4" y1="17" x2="11" y2="17"></line>
+                <line x1="17" y1="11" x2="17" y2="19"></line>
+                <line x1="13" y1="15" x2="21" y2="15"></line>
+              </svg>
+              <svg id="icon-steer" class="hidden" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="9"></circle>
+                <circle cx="12" cy="12" r="4"></circle>
+                <line x1="12" y1="3" x2="12" y2="7"></line>
               </svg>
             </button>
           </div>
@@ -332,11 +366,13 @@
             <input id="cs-model" type="text" placeholder="例如 o3 / gpt-5 / gemini-2.5-pro" />
           </div>
 
-          <div class="form-row checkbox-row">
-            <label class="switch-label">
-              <input id="cs-auto-approve" type="checkbox" checked />
-              <span>自动批准工具与命令执行（非交互模式必需）</span>
-            </label>
+          <div class="form-row">
+            <label>执行权限模式</label>
+            <select id="cs-perm-mode">
+              <option value="plan">📋 只读 / 规划模式（不修改文件）</option>
+              <option value="safe">🛡️ 沙箱编辑模式（允许安全改文件）</option>
+              <option value="full">⚡ 全自动放行（跳过审批与沙箱）</option>
+            </select>
           </div>
 
           <div class="form-row">
@@ -384,6 +420,19 @@
             <button type="button" id="btn-apply-custom-model" class="btn-primary sm">应用</button>
           </div>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Permission Mode Picker -->
+  <div id="perm-modal" class="modal-overlay hidden">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h2>🛡️ 执行权限模式</h2>
+        <button class="icon-btn modal-close" data-close="perm-modal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="perm-options-list" class="model-list"></div>
       </div>
     </div>
   </div>

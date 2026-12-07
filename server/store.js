@@ -157,28 +157,79 @@ class Store {
 
   // ---- Conversations ----
 
-  listConversations(hostId = null) {
+  listConversations(hostId = null, runtimeMeta = null) {
     const list = hostId
       ? this.state.conversations.filter((c) => c.hostId === hostId)
       : this.state.conversations;
     return list
       .slice()
       .sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt))
-      .map((c) => ({
-        id: c.id,
-        hostId: c.hostId,
-        title: c.title,
-        agent: c.agent,
-        cwd: c.cwd,
-        remoteSessionId: c.remoteSessionId || null,
-        options: c.options || {},
-        messageCount: c.messages.length,
-        lastMessagePreview: c.messages.length
-          ? String(c.messages[c.messages.length - 1].content || '').slice(0, 80)
-          : '',
-        createdAt: c.createdAt,
-        updatedAt: c.updatedAt
-      }));
+      .map((c) => {
+        const running = Boolean(runtimeMeta?.runningIds?.has(c.id));
+        const queueCount = Number(runtimeMeta?.queueCounts?.get(c.id)) || 0;
+        const lastTurnAt = Number(c.lastTurnAt) || 0;
+        const lastReadAt = Number(c.lastReadAt) || 0;
+        const lastTurnStatus = c.lastTurnStatus || null;
+        const unread = Boolean(
+          !running &&
+          lastTurnAt > 0 &&
+          lastTurnAt > lastReadAt &&
+          (lastTurnStatus === 'done' || lastTurnStatus === 'error')
+        );
+        let inboxState = 'idle';
+        if (running) inboxState = 'running';
+        else if (unread && lastTurnStatus === 'error') inboxState = 'error';
+        else if (unread && lastTurnStatus === 'done') inboxState = 'done';
+        else if (queueCount > 0) inboxState = 'paused_queue';
+
+        return {
+          id: c.id,
+          hostId: c.hostId,
+          title: c.title,
+          agent: c.agent,
+          cwd: c.cwd,
+          remoteSessionId: c.remoteSessionId || null,
+          options: c.options || {},
+          messageCount: c.messages.length,
+          lastMessagePreview: c.messages.length
+            ? String(c.messages[c.messages.length - 1].content || '').slice(0, 80)
+            : '',
+          running,
+          queueCount,
+          unread,
+          lastTurnStatus,
+          lastTurnAt,
+          lastReadAt,
+          inboxState,
+          createdAt: c.createdAt,
+          updatedAt: c.updatedAt
+        };
+      });
+  }
+
+  markTurnFinished(convId, status) {
+    const conv = this.getConversation(convId);
+    if (!conv) return null;
+    const now = Date.now();
+    conv.lastTurnStatus = status || 'done';
+    conv.lastTurnAt = now;
+    conv.updatedAt = now;
+    this._save();
+    return conv;
+  }
+
+  markConversationRead(convId) {
+    const conv = this.getConversation(convId);
+    if (!conv) return null;
+    const now = Date.now();
+    const lastTurnAt = Number(conv.lastTurnAt) || 0;
+    const prevReadAt = Number(conv.lastReadAt) || 0;
+    if (prevReadAt >= lastTurnAt && prevReadAt > 0) {
+      return conv;
+    }
+    conv.lastReadAt = Math.max(now, lastTurnAt);
+    this._save();
+    return conv;
   }
 
   getConversation(id) {
@@ -205,8 +256,13 @@ class Store {
       options: {
         model: String(input.options?.model || '').trim(),
         effort: String(input.options?.effort || '').trim(),
+        permissionMode: ['plan', 'safe', 'full'].includes(input.options?.permissionMode)
+          ? input.options.permissionMode
+          : (input.options?.autoApprove === false ? 'safe' : 'full'),
         agyMode: input.options?.agyMode || 'auto',
-        autoApprove: input.options?.autoApprove !== false
+        autoApprove: input.options?.permissionMode
+          ? input.options.permissionMode === 'full'
+          : input.options?.autoApprove !== false
       },
       messages: [],
       createdAt: now,
@@ -401,6 +457,15 @@ class Store {
       if (agentSwitched && nextOpts.model !== undefined && nextOpts.model === prevModel) {
         delete nextOpts.model;
       }
+      if (nextOpts.permissionMode !== undefined) {
+        if (['plan', 'safe', 'full'].includes(nextOpts.permissionMode)) {
+          nextOpts.autoApprove = nextOpts.permissionMode === 'full';
+        } else {
+          delete nextOpts.permissionMode;
+        }
+      } else if (nextOpts.autoApprove !== undefined) {
+        nextOpts.permissionMode = nextOpts.autoApprove ? 'full' : 'safe';
+      }
       conv.options = { ...(conv.options || {}), ...nextOpts };
       if (conv.agent === 'codex' || conv.agent === 'agy') {
         conv.agentOptions[conv.agent] = {
@@ -424,6 +489,7 @@ class Store {
       agent: message.agent || (message.role === 'assistant' ? (conv.agent || 'codex') : undefined),
       model: message.model || undefined,
       handoff: message.handoff || null,
+      steered: message.steered ? true : undefined,
       content: message.content || '',
       thinking: message.thinking || '',
       tools: Array.isArray(message.tools) ? message.tools : [],
