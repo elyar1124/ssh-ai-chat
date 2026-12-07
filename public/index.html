@@ -1,12 +1,12 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="SSH AI" />
-  <meta name="theme-color" content="#0d1117" />
+  <meta name="theme-color" content="#09090b" />
   <title>SSH AI Chat</title>
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
@@ -17,7 +17,13 @@
   <!-- Auth Overlay (only shown when APP_PASSWORD is enabled) -->
   <div id="auth-screen" class="auth-screen hidden">
     <div class="auth-card">
-      <img src="/icon.svg" alt="SSH AI" class="auth-logo" />
+      <div class="auth-brand-mark">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="5 8 10 12 5 16"></polyline>
+          <line x1="12" y1="16" x2="18" y2="16"></line>
+          <path d="M17.5 4.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z" fill="#38bdf8" stroke="none"></path>
+        </svg>
+      </div>
       <h1>SSH AI Chat</h1>
       <p>输入访问密码以继续</p>
       <form id="auth-form">
@@ -37,31 +43,48 @@
     <aside id="sidebar" class="sidebar">
       <div class="sidebar-header">
         <div class="brand">
-          <img src="/icon.svg" alt="" class="brand-icon" />
-          <span>SSH AI Chat</span>
+          <div class="brand-mark">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="5 8 10 12 5 16"></polyline>
+              <line x1="12" y1="16" x2="18" y2="16"></line>
+              <path d="M17.5 4.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z" fill="#38bdf8" stroke="none"></path>
+            </svg>
+          </div>
+          <div>
+            <div class="brand-title">SSH AI Chat</div>
+            <div class="brand-sub">Studio Mobile</div>
+          </div>
         </div>
-        <button id="btn-close-drawer" class="icon-btn mobile-only" aria-label="关闭菜单">✕</button>
+        <button id="btn-close-drawer" class="ghost-icon-btn mobile-only" aria-label="关闭菜单">
+          <svg width="16" height="16" class="ic" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
       </div>
 
       <!-- Hosts Section -->
       <div class="sidebar-section">
         <div class="section-header">
-          <span>主机列表</span>
-          <button id="btn-add-host" class="text-btn">+ 添加 SSH</button>
+          <span class="section-label">远程主机</span>
+          <button id="btn-add-host" class="ghost-icon-btn" title="添加 SSH 主机" aria-label="添加 SSH 主机">
+            <svg width="14" height="14" class="ic ic-sm" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          </button>
         </div>
         <div id="host-list" class="host-list"></div>
       </div>
 
-      <!-- Conversations Section -->
+      <!-- Conversations Inbox Section -->
       <div class="sidebar-section flex-1">
         <div class="section-header">
-          <div style="display:flex;align-items:center;gap:6px;min-width:0;">
-            <span>对话历史</span>
+          <div class="section-title-group">
+            <span class="section-label">会话收件箱</span>
             <span id="inbox-summary" class="inbox-summary hidden"></span>
           </div>
-          <div style="display:flex;gap:8px;align-items:center;flex-shrink:0;">
-            <button id="btn-open-sync" class="text-btn" title="同步电脑端 Codex / AGY 会话">🔄 同步</button>
-            <button id="btn-new-chat" class="text-btn">+ 新对话</button>
+          <div class="section-actions">
+            <button id="btn-open-sync" class="ghost-icon-btn" title="同步电脑端 Codex / AGY 会话" aria-label="同步电脑会话">
+              <svg width="14" height="14" class="ic ic-sm" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+            </button>
+            <button id="btn-new-chat" class="ghost-icon-btn" title="新建对话" aria-label="新建对话">
+              <svg width="14" height="14" class="ic ic-sm" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            </button>
           </div>
         </div>
         <div id="conv-list" class="conv-list"></div>
@@ -69,9 +92,18 @@
 
       <!-- Sidebar Footer -->
       <div class="sidebar-footer">
-        <a href="/desktop" class="ghost-btn" style="text-align:center;text-decoration:none;">🖥️ 远程桌面</a>
-        <button id="btn-toggle-theme" class="ghost-btn">🌓 主题</button>
-        <button id="btn-logout" class="ghost-btn hidden">退出</button>
+        <a href="/desktop" class="sidebar-footer-btn">
+          <svg width="14" height="14" class="ic ic-sm" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+          <span>远程桌面</span>
+        </a>
+        <button id="btn-toggle-theme" class="sidebar-footer-btn" type="button">
+          <svg width="14" height="14" class="ic ic-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+          <span>外观主题</span>
+        </button>
+        <button id="btn-logout" class="sidebar-footer-btn danger-hover hidden" type="button" title="退出登录">
+          <svg width="14" height="14" class="ic ic-sm" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+          <span>退出</span>
+        </button>
       </div>
     </aside>
 
@@ -80,26 +112,42 @@
       <!-- Top Bar -->
       <header class="topbar">
         <button id="btn-menu" class="icon-btn menu-btn-wrap" aria-label="打开菜单">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-            <line x1="3" y1="6" x2="21" y2="6"></line>
-            <line x1="3" y1="12" x2="21" y2="12"></line>
-            <line x1="3" y1="18" x2="21" y2="18"></line>
-          </svg>
+          <svg width="18" height="18" class="ic ic-lg" viewBox="0 0 24 24"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="14" y2="17"/></svg>
           <span id="menu-inbox-dot" class="menu-inbox-dot hidden"></span>
         </button>
 
         <div class="topbar-center" id="btn-open-chat-settings" role="button" tabindex="0">
           <div class="topbar-title-row">
             <span id="topbar-title" class="topbar-title">SSH AI Chat</span>
-            <span id="topbar-agent-badge" class="agent-badge">Codex</span>
           </div>
           <div id="topbar-subtitle" class="topbar-subtitle">未选择主机</div>
         </div>
 
-        <div class="mode-switch">
-          <button id="tab-chat" class="mode-tab active">对话</button>
-          <button id="tab-files" class="mode-tab">文件</button>
-          <button id="tab-terminal" class="mode-tab">终端</button>
+        <div class="mode-switch" role="tablist">
+          <button id="tab-chat" class="mode-tab active" type="button" title="对话">
+            <svg width="14" height="14" class="ic ic-sm" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            <span>对话</span>
+          </button>
+          <button id="tab-files" class="mode-tab" type="button" title="文件">
+            <svg width="14" height="14" class="ic ic-sm" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+            <span>文件</span>
+          </button>
+          <button id="tab-terminal" class="mode-tab" type="button" title="终端">
+            <svg width="14" height="14" class="ic ic-sm" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+            <span>终端</span>
+          </button>
+        </div>
+
+        <div class="topbar-utils">
+          <button id="btn-sync-conv" class="icon-btn hidden" type="button" title="同步电脑端该会话最新消息" aria-label="同步会话">
+            <svg width="16" height="16" class="ic" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+          </button>
+          <button id="btn-usage" class="icon-btn" type="button" title="用量与配额" aria-label="用量与配额">
+            <svg width="16" height="16" class="ic" viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+          </button>
+          <button id="btn-chat-opts" class="icon-btn" type="button" title="对话设置" aria-label="对话设置">
+            <svg width="16" height="16" class="ic" viewBox="0 0 24 24"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="2" y1="14" x2="6" y2="14"/><line x1="10" y1="8" x2="14" y2="8"/><line x1="18" y1="16" x2="22" y2="16"/></svg>
+          </button>
         </div>
       </header>
 
@@ -109,86 +157,93 @@
           <!-- Messages or Welcome Empty State rendered here -->
         </div>
 
-        <!-- Bottom Composer -->
+        <!-- Unified Floating Command Dock -->
         <div class="composer-wrap">
-          <div class="composer-meta">
-            <div class="agent-pills">
-              <button class="pill-btn" data-agent="codex">Codex</button>
-              <button class="pill-btn" data-agent="agy">Antigravity</button>
-              <button class="pill-btn" data-agent="shell">Shell</button>
+          <div class="dock-container">
+            <!-- Running Mode + Queued Follow-Up Prompts Unified Tray -->
+            <div id="dock-status-tray" class="dock-status-tray hidden">
+              <div id="running-mode-bar" class="running-mode-bar hidden">
+                <div class="running-mode-left">
+                  <span class="running-mode-dot"></span>
+                  <span id="running-mode-label">AI 执行中</span>
+                </div>
+                <div class="running-mode-switch" role="group" aria-label="运行中发送方式">
+                  <button type="button" class="running-mode-btn active" data-running-mode="queue">
+                    <svg width="14" height="14" class="ic ic-sm" viewBox="0 0 24 24"><line x1="4" y1="7" x2="14" y2="7"/><line x1="4" y1="12" x2="11" y2="12"/><line x1="4" y1="17" x2="11" y2="17"/><line x1="17" y1="11" x2="17" y2="19"/><line x1="13" y1="15" x2="21" y2="15"/></svg>
+                    <span>排队</span>
+                  </button>
+                  <button type="button" class="running-mode-btn" data-running-mode="steer">
+                    <svg width="14" height="14" class="ic ic-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>
+                    <span>引导</span>
+                  </button>
+                </div>
+              </div>
+              <div id="queued-prompts" class="queued-prompts hidden"></div>
             </div>
-            <button id="btn-model-pill" class="model-pill" title="点击切换模型与推理强度">🤖 默认模型</button>
-            <button id="btn-perm-pill" class="perm-pill full" title="点击切换执行权限模式">⚡ 全自动</button>
-            <button id="btn-usage" class="icon-btn sm" title="查看 Usage 与额度">📊</button>
-            <button id="btn-sync-conv" class="icon-btn sm hidden" title="同步电脑端该会话最新消息">🔄</button>
-            <button id="btn-cwd-pill" class="cwd-pill" title="点击修改工作目录">📁 ~</button>
-            <button id="btn-chat-opts" class="icon-btn sm" title="对话设置">⚙️</button>
-          </div>
 
-          <!-- Running Mode Toggle Bar (Queue vs Steer while AI is executing) -->
-          <div id="running-mode-bar" class="running-mode-bar hidden">
-            <div class="running-mode-left">
-              <span class="running-mode-dot"></span>
-              <span id="running-mode-label">AI 执行中</span>
+            <!-- Pending Attachments Preview Strip -->
+            <div id="pending-attachments" class="pending-attachments hidden"></div>
+
+            <!-- Attach Action Popover -->
+            <div id="attach-menu" class="attach-menu hidden">
+              <button type="button" id="btn-pick-image" class="attach-menu-item">
+                <svg width="14" height="14" class="ic ic-sm" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
+                <span>选择图片 / 拍照</span>
+              </button>
+              <button type="button" id="btn-pick-file" class="attach-menu-item">
+                <svg width="14" height="14" class="ic ic-sm" viewBox="0 0 24 24"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/></svg>
+                <span>选择任意文件</span>
+              </button>
+              <button type="button" id="btn-pick-remote" class="attach-menu-item">
+                <svg width="14" height="14" class="ic ic-sm" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+                <span>从远端文件浏览</span>
+              </button>
             </div>
-            <div class="running-mode-switch" role="group" aria-label="运行中发送方式">
-              <button type="button" class="running-mode-btn active" data-running-mode="queue">⏳ 排队</button>
-              <button type="button" class="running-mode-btn" data-running-mode="steer">🎯 引导</button>
+
+            <input id="input-image-file" type="file" accept="image/*" multiple class="hidden" />
+            <input id="input-any-file" type="file" multiple class="hidden" />
+
+            <!-- Unified Command Card -->
+            <div class="command-card">
+              <div class="command-input-wrap">
+                <textarea
+                  id="prompt-input"
+                  rows="1"
+                  placeholder="给 AI 发指令（自动通过 SSH 执行）..."
+                  enterkeyhint="send"
+                ></textarea>
+              </div>
+              <div class="command-toolbar">
+                <div class="toolbar-left">
+                  <button type="button" id="btn-attach" class="dock-chip icon-only" aria-label="上传图片或文件" title="上传图片或文件">
+                    <svg width="16" height="16" class="ic" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                  </button>
+
+                  <button type="button" id="btn-model-pill" class="dock-chip agent-chip" title="切换 Agent、模型与推理强度">
+                    <span id="agent-chip-icon" class="agent-chip-icon"></span>
+                    <span id="agent-chip-name">Codex</span>
+                    <span id="agent-chip-model" class="sub">· 默认</span>
+                    <svg width="14" height="14" class="ic ic-sm" style="color:var(--text-tertiary)" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+                  </button>
+
+                  <button type="button" id="btn-perm-pill" class="dock-chip perm-full" title="切换执行权限模式">
+                    <span id="perm-chip-icon" class="perm-chip-icon"></span>
+                    <span id="perm-chip-label">全自动</span>
+                  </button>
+                </div>
+
+                <div class="toolbar-right">
+                  <button type="button" id="btn-stop" class="stop-btn hidden" aria-label="停止执行" title="停止当前执行">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="3"/></svg>
+                  </button>
+                  <button type="button" id="btn-send" class="send-btn" aria-label="发送" title="发送">
+                    <svg id="icon-send" class="ic" viewBox="0 0 24 24"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+                    <svg id="icon-queue" class="ic hidden" viewBox="0 0 24 24"><line x1="4" y1="7" x2="14" y2="7"/><line x1="4" y1="12" x2="11" y2="12"/><line x1="4" y1="17" x2="11" y2="17"/><line x1="17" y1="11" x2="17" y2="19"/><line x1="13" y1="15" x2="21" y2="15"/></svg>
+                    <svg id="icon-steer" class="ic hidden" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>
+                  </button>
+                </div>
+              </div>
             </div>
-          </div>
-
-          <!-- Queued Follow-Up Prompts Strip -->
-          <div id="queued-prompts" class="queued-prompts hidden"></div>
-
-          <!-- Pending Attachments Preview Strip -->
-          <div id="pending-attachments" class="pending-attachments hidden"></div>
-
-          <!-- Attach Action Popover -->
-          <div id="attach-menu" class="attach-menu hidden">
-            <button type="button" id="btn-pick-image" class="attach-menu-item">📷 选择图片 / 拍照</button>
-            <button type="button" id="btn-pick-file" class="attach-menu-item">📄 选择任意文件</button>
-            <button type="button" id="btn-pick-remote" class="attach-menu-item">🗂 从远端文件浏览</button>
-          </div>
-
-          <input id="input-image-file" type="file" accept="image/*" multiple class="hidden" />
-          <input id="input-any-file" type="file" multiple class="hidden" />
-
-          <div class="composer-box">
-            <button type="button" id="btn-attach" class="attach-btn" aria-label="上传图片或文件" title="上传图片/文件">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                <line x1="12" y1="5" x2="12" y2="19"></line>
-                <line x1="5" y1="12" x2="19" y2="12"></line>
-              </svg>
-            </button>
-            <textarea
-              id="prompt-input"
-              rows="1"
-              placeholder="给 AI 发指令（自动通过 SSH 执行）..."
-              enterkeyhint="send"
-            ></textarea>
-            <button type="button" id="btn-stop" class="stop-btn hidden" aria-label="停止执行" title="停止当前执行">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-                <rect x="5" y="5" width="14" height="14" rx="3"></rect>
-              </svg>
-            </button>
-            <button type="button" id="btn-send" class="send-btn" aria-label="发送" title="发送">
-              <svg id="icon-send" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-                <line x1="12" y1="19" x2="12" y2="5"></line>
-                <polyline points="5 12 12 5 19 12"></polyline>
-              </svg>
-              <svg id="icon-queue" class="hidden" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                <line x1="4" y1="7" x2="14" y2="7"></line>
-                <line x1="4" y1="12" x2="11" y2="12"></line>
-                <line x1="4" y1="17" x2="11" y2="17"></line>
-                <line x1="17" y1="11" x2="17" y2="19"></line>
-                <line x1="13" y1="15" x2="21" y2="15"></line>
-              </svg>
-              <svg id="icon-steer" class="hidden" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="12" cy="12" r="9"></circle>
-                <circle cx="12" cy="12" r="4"></circle>
-                <line x1="12" y1="3" x2="12" y2="7"></line>
-              </svg>
-            </button>
           </div>
         </div>
       </section>
@@ -196,15 +251,24 @@
       <!-- Remote File Manager View -->
       <section id="files-view" class="view-panel">
         <div class="files-toolbar">
-          <div class="files-path-row">
-            <button id="btn-files-up" class="mini-btn" title="上一级目录">↑ 上级</button>
-            <div id="files-current-path" class="files-current-path">~</div>
-            <button id="btn-files-refresh" class="mini-btn" title="刷新">↻</button>
-          </div>
-          <div class="files-actions-row">
-            <button id="btn-files-upload" class="btn-primary sm">⬆️ 上传文件到当前目录</button>
-            <button id="btn-files-set-cwd" class="btn-secondary sm">设为对话目录</button>
-            <input id="input-dir-upload" type="file" multiple class="hidden" />
+          <div class="files-toolbar-inner">
+            <div class="files-path-row">
+              <button id="btn-files-up" class="ghost-icon-btn" type="button" title="上一级目录" aria-label="上一级目录">
+                <svg width="14" height="14" class="ic ic-sm" viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></svg>
+              </button>
+              <div id="files-current-path" class="files-current-path">~</div>
+              <button id="btn-files-refresh" class="ghost-icon-btn" type="button" title="刷新目录" aria-label="刷新目录">
+                <svg width="14" height="14" class="ic ic-sm" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+              </button>
+            </div>
+            <div class="files-actions-row">
+              <button id="btn-files-upload" class="btn-primary sm" type="button">
+                <svg width="14" height="14" class="ic ic-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                <span>上传文件</span>
+              </button>
+              <button id="btn-files-set-cwd" class="btn-secondary sm" type="button">设为对话目录</button>
+              <input id="input-dir-upload" type="file" multiple class="hidden" />
+            </div>
           </div>
         </div>
         <div id="files-list" class="files-list"></div>
@@ -213,24 +277,27 @@
       <!-- Live Interactive Terminal View -->
       <section id="terminal-view" class="view-panel">
         <div class="term-status-bar">
-          <span id="term-status-text">未连接</span>
+          <div class="term-status-left">
+            <span class="term-live-dot"></span>
+            <span id="term-status-text">未连接</span>
+          </div>
           <div class="term-actions">
-            <button id="btn-term-font-dec" class="mini-btn">A-</button>
-            <button id="btn-term-font-inc" class="mini-btn">A+</button>
-            <button id="btn-term-reconnect" class="mini-btn">重连</button>
+            <button id="btn-term-font-dec" class="mini-btn" type="button">A-</button>
+            <button id="btn-term-font-inc" class="mini-btn" type="button">A+</button>
+            <button id="btn-term-reconnect" class="mini-btn" type="button">重连</button>
           </div>
         </div>
         <div id="xterm-container" class="xterm-container"></div>
         <div class="term-toolbar">
-          <button class="key-btn" data-key="esc">Esc</button>
-          <button class="key-btn" data-key="tab">Tab</button>
-          <button class="key-btn" data-key="ctrl-c">Ctrl+C</button>
-          <button class="key-btn" data-key="ctrl-d">Ctrl+D</button>
-          <button class="key-btn" data-key="up">↑</button>
-          <button class="key-btn" data-key="down">↓</button>
-          <button class="key-btn" data-key="left">←</button>
-          <button class="key-btn" data-key="right">→</button>
-          <button class="key-btn" data-key="enter">↵</button>
+          <button class="key-btn" data-key="esc" type="button">Esc</button>
+          <button class="key-btn" data-key="tab" type="button">Tab</button>
+          <button class="key-btn" data-key="ctrl-c" type="button">Ctrl+C</button>
+          <button class="key-btn" data-key="ctrl-d" type="button">Ctrl+D</button>
+          <button class="key-btn" data-key="up" type="button">↑</button>
+          <button class="key-btn" data-key="down" type="button">↓</button>
+          <button class="key-btn" data-key="left" type="button">←</button>
+          <button class="key-btn" data-key="right" type="button">→</button>
+          <button class="key-btn" data-key="enter" type="button">↵</button>
         </div>
       </section>
     </main>
@@ -239,17 +306,19 @@
   <!-- Modal: Add / Edit Host -->
   <div id="host-modal" class="modal-overlay hidden">
     <div class="modal-sheet">
+      <div class="sheet-handle"></div>
       <div class="modal-header">
         <h2 id="host-modal-title">添加 SSH 主机</h2>
-        <button class="icon-btn modal-close" data-close="host-modal">✕</button>
+        <button class="ghost-icon-btn modal-close" data-close="host-modal" aria-label="关闭">
+          <svg width="16" height="16" class="ic" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
       </div>
       <div class="modal-body">
-        <!-- Quick SSH Command Paste -->
         <div class="quick-parse-box">
           <label>一键粘贴 SSH 命令（支持 InstaBox Token）</label>
           <div class="quick-parse-row">
             <input id="ssh-paste-input" type="text" placeholder="ssh -p 2222 ibssh_xxx@ssh.instabox.sh" />
-            <button type="button" id="btn-parse-ssh" class="btn-secondary">识别</button>
+            <button type="button" id="btn-parse-ssh" class="btn-secondary sm">识别</button>
           </div>
         </div>
 
@@ -336,9 +405,12 @@
   <!-- Modal: Chat Settings -->
   <div id="chat-settings-modal" class="modal-overlay hidden">
     <div class="modal-sheet">
+      <div class="sheet-handle"></div>
       <div class="modal-header">
         <h2>对话设置</h2>
-        <button class="icon-btn modal-close" data-close="chat-settings-modal">✕</button>
+        <button class="ghost-icon-btn modal-close" data-close="chat-settings-modal" aria-label="关闭">
+          <svg width="16" height="16" class="ic" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
       </div>
       <div class="modal-body">
         <form id="chat-settings-form">
@@ -363,15 +435,15 @@
 
           <div class="form-row">
             <label>自定义模型（选填，留空用默认）</label>
-            <input id="cs-model" type="text" placeholder="例如 o3 / gpt-5 / gemini-2.5-pro" />
+            <input id="cs-model" type="text" placeholder="例如 gpt-6.1-sol / gemini-4-neon" />
           </div>
 
           <div class="form-row">
             <label>执行权限模式</label>
             <select id="cs-perm-mode">
-              <option value="plan">📋 只读 / 规划模式（不修改文件）</option>
-              <option value="safe">🛡️ 沙箱编辑模式（允许安全改文件）</option>
-              <option value="full">⚡ 全自动放行（跳过审批与沙箱）</option>
+              <option value="plan">只读 / 规划模式（不修改文件）</option>
+              <option value="safe">沙箱编辑模式（允许安全改文件）</option>
+              <option value="full">全自动放行（跳过审批与沙箱）</option>
             </select>
           </div>
 
@@ -392,33 +464,62 @@
     </div>
   </div>
 
-  <!-- Modal: Model & Effort Picker -->
+  <!-- Modal: Unified Agent, Model & Reasoning Effort Picker -->
   <div id="model-modal" class="modal-overlay hidden">
     <div class="modal-sheet">
+      <div class="sheet-handle"></div>
       <div class="modal-header">
-        <h2 id="model-modal-title">选择模型</h2>
-        <div style="display:flex;align-items:center;gap:6px;">
-          <button type="button" id="btn-refresh-models" class="mini-btn">↻ 刷新</button>
-          <button class="icon-btn modal-close" data-close="model-modal">✕</button>
+        <h2 id="model-modal-title">Agent · 模型与推理强度</h2>
+        <div style="display:flex;align-items:center;gap:4px;">
+          <button type="button" id="btn-refresh-models" class="ghost-icon-btn" title="刷新可用模型列表" aria-label="刷新模型">
+            <svg width="14" height="14" class="ic ic-sm" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+          </button>
+          <button class="ghost-icon-btn modal-close" data-close="model-modal" aria-label="关闭">
+            <svg width="16" height="16" class="ic" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
         </div>
       </div>
       <div class="modal-body">
-        <div id="effort-section" class="form-row">
-          <label>推理强度 (Reasoning Effort)</label>
-          <div id="effort-pills" class="effort-pills"></div>
-        </div>
-
         <div class="form-row">
-          <label id="model-list-label">可用模型列表</label>
-          <div id="model-list" class="model-list"></div>
+          <label>执行引擎 (Agent)</label>
+          <div class="agent-seg-grid" role="tablist">
+            <button type="button" class="agent-seg-item" data-agent="agy">
+              <svg width="14" height="14" class="ic ic-sm" style="color:var(--accent)" viewBox="0 0 24 24"><path d="M12 3l2.1 6.2L20 11.3l-5.9 2.1L12 19.6l-2.1-6.2L4 11.3l5.9-2.1z"/></svg>
+              <span>Antigravity</span>
+            </button>
+            <button type="button" class="agent-seg-item" data-agent="codex">
+              <svg width="14" height="14" class="ic ic-sm" style="color:var(--emerald)" viewBox="0 0 24 24"><polygon points="12 2 20 7 20 17 12 22 4 17 4 7 12 2"/><circle cx="12" cy="12" r="2.5"/></svg>
+              <span>Codex</span>
+            </button>
+            <button type="button" class="agent-seg-item" data-agent="shell">
+              <svg width="14" height="14" class="ic ic-sm" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+              <span>Shell</span>
+            </button>
+          </div>
         </div>
 
-        <div class="form-row" style="margin-top:12px;">
-          <label>或手动输入自定义模型 ID</label>
-          <div class="quick-parse-row">
-            <input id="custom-model-input" type="text" placeholder="留空则使用默认模型" />
-            <button type="button" id="btn-apply-custom-model" class="btn-primary sm">应用</button>
+        <div id="agent-model-panel">
+          <div id="effort-section" class="form-row">
+            <label>推理强度 (Reasoning Effort)</label>
+            <div id="effort-pills" class="effort-pills"></div>
           </div>
+
+          <div class="form-row">
+            <label id="model-list-label">可用模型列表</label>
+            <div id="model-list" class="model-list"></div>
+          </div>
+
+          <div class="form-row" style="margin-top:10px;">
+            <label>或手动输入自定义模型 ID</label>
+            <div class="quick-parse-row">
+              <input id="custom-model-input" type="text" placeholder="留空则使用默认模型" />
+              <button type="button" id="btn-apply-custom-model" class="btn-primary sm">应用</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="agent-shell-panel" class="shell-mode-note hidden">
+          Shell 模式直接通过 SSH 在当前目录执行 Bash 命令，无需选择模型。切回 Codex 或 Antigravity 时，执行结果也会自动作为增量上下文同步给 AI。
         </div>
       </div>
     </div>
@@ -427,9 +528,12 @@
   <!-- Modal: Permission Mode Picker -->
   <div id="perm-modal" class="modal-overlay hidden">
     <div class="modal-sheet">
+      <div class="sheet-handle"></div>
       <div class="modal-header">
-        <h2>🛡️ 执行权限模式</h2>
-        <button class="icon-btn modal-close" data-close="perm-modal">✕</button>
+        <h2>执行权限模式</h2>
+        <button class="ghost-icon-btn modal-close" data-close="perm-modal" aria-label="关闭">
+          <svg width="16" height="16" class="ic" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
       </div>
       <div class="modal-body">
         <div id="perm-options-list" class="model-list"></div>
@@ -440,18 +544,23 @@
   <!-- Modal: Sync Computer CLI Sessions -->
   <div id="sync-modal" class="modal-overlay hidden">
     <div class="modal-sheet">
+      <div class="sheet-handle"></div>
       <div class="modal-header">
-        <h2>🔄 同步电脑端会话</h2>
-        <div style="display:flex;align-items:center;gap:6px;">
-          <button type="button" id="btn-refresh-sync" class="mini-btn">↻ 刷新</button>
-          <button class="icon-btn modal-close" data-close="sync-modal">✕</button>
+        <h2>同步电脑端会话</h2>
+        <div style="display:flex;align-items:center;gap:4px;">
+          <button type="button" id="btn-refresh-sync" class="ghost-icon-btn" title="刷新会话列表" aria-label="刷新">
+            <svg width="14" height="14" class="ic ic-sm" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+          </button>
+          <button class="ghost-icon-btn modal-close" data-close="sync-modal" aria-label="关闭">
+            <svg width="16" height="16" class="ic" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
         </div>
       </div>
       <div class="modal-body">
         <div class="sync-filter-row">
-          <button type="button" class="pill-btn active" data-sync-filter="all">全部</button>
-          <button type="button" class="pill-btn" data-sync-filter="codex">Codex</button>
-          <button type="button" class="pill-btn" data-sync-filter="agy">Antigravity</button>
+          <button type="button" class="filter-chip active" data-sync-filter="all">全部</button>
+          <button type="button" class="filter-chip" data-sync-filter="codex">Codex</button>
+          <button type="button" class="filter-chip" data-sync-filter="agy">Antigravity</button>
         </div>
         <div id="sync-session-list" class="sync-session-list"></div>
       </div>
@@ -461,15 +570,20 @@
   <!-- Modal: Usage & Quota Dashboard -->
   <div id="usage-modal" class="modal-overlay hidden">
     <div class="modal-sheet">
+      <div class="sheet-handle"></div>
       <div class="modal-header">
-        <h2>📊 用量与额度 (Usage)</h2>
-        <div style="display:flex;align-items:center;gap:6px;">
-          <button type="button" id="btn-refresh-usage" class="mini-btn">↻ 刷新</button>
-          <button class="icon-btn modal-close" data-close="usage-modal">✕</button>
+        <h2>用量与配额</h2>
+        <div style="display:flex;align-items:center;gap:4px;">
+          <button type="button" id="btn-refresh-usage" class="ghost-icon-btn" title="刷新用量" aria-label="刷新">
+            <svg width="14" height="14" class="ic ic-sm" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+          </button>
+          <button class="ghost-icon-btn modal-close" data-close="usage-modal" aria-label="关闭">
+            <svg width="16" height="16" class="ic" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
         </div>
       </div>
       <div id="usage-body" class="modal-body">
-        <div style="padding:20px;text-align:center;color:var(--text-muted);">正在拉取远端用量数据...</div>
+        <div class="empty-muted">正在拉取远端用量数据...</div>
       </div>
     </div>
   </div>
@@ -481,7 +595,9 @@
         <span id="preview-title">预览</span>
         <div class="preview-actions">
           <a id="preview-download-link" class="btn-primary sm" download>下载</a>
-          <button class="icon-btn modal-close" data-close="preview-modal">✕</button>
+          <button class="ghost-icon-btn modal-close" data-close="preview-modal" aria-label="关闭">
+            <svg width="16" height="16" class="ic" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
         </div>
       </div>
       <div class="preview-body">

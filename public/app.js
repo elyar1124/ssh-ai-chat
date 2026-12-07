@@ -26,13 +26,68 @@
     theme: localStorage.getItem('ssh_ai_theme') || 'dark'
   };
 
+  // ---- iOS Standalone PWA Viewport Fix + Keyboard Resize ----
+  if (window.navigator.standalone === true || window.matchMedia?.('(display-mode: standalone)').matches) {
+    document.documentElement.classList.add('is-standalone');
+  }
+  if (window.visualViewport) {
+    const syncViewportHeight = () => {
+      const appEl = $('app');
+      if (!appEl) return;
+      const vv = window.visualViewport;
+      const kbOpen = window.innerHeight - vv.height > 120;
+      if (kbOpen) {
+        appEl.style.setProperty('height', `${vv.height}px`, 'important');
+      } else {
+        appEl.style.removeProperty('height');
+      }
+    };
+    window.visualViewport.addEventListener('resize', syncViewportHeight);
+  }
+
+  // ---- Crisp Unified Linear SVG Icon Library ----
+  const SVG = {
+    server: '<svg class="ic ic-sm" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><line x1="7" y1="7.5" x2="7.01" y2="7.5"/><line x1="7" y1="16.5" x2="7.01" y2="16.5"/></svg>',
+    monitor: '<svg class="ic ic-sm" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>',
+    more: '<svg class="ic ic-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>',
+    trash: '<svg class="ic ic-sm" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>',
+    chevRight: '<svg class="ic ic-sm chev" viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg>',
+    folder: '<svg class="ic" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>',
+    image: '<svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>',
+    code: '<svg class="ic" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>',
+    fileText: '<svg class="ic" viewBox="0 0 24 24"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>',
+    archive: '<svg class="ic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8"/><line x1="10" y1="12" x2="14" y2="12"/></svg>',
+    paperclip: '<svg class="ic ic-sm" viewBox="0 0 24 24"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>',
+    download: '<svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
+    check: '<svg class="ic ic-sm" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>',
+    edit: '<svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>',
+    close: '<svg class="ic ic-sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>',
+    steer: '<svg class="ic ic-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>',
+    play: '<svg class="ic ic-sm" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>',
+    handoff: '<svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>',
+    cornerRight: '<svg class="ic ic-sm" viewBox="0 0 24 24"><polyline points="15 10 20 15 15 20"/><path d="M4 4v7a4 4 0 0 0 4 4h12"/></svg>',
+    clock: '<svg class="ic ic-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>',
+    codex: '<svg class="ic ic-sm" viewBox="0 0 24 24"><polygon points="12 2 20 7 20 17 12 22 4 17 4 7 12 2"/><circle cx="12" cy="12" r="2.5"/></svg>',
+    agy: '<svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M12 3l2.1 6.2L20 11.3l-5.9 2.1L12 19.6l-2.1-6.2L4 11.3l5.9-2.1z"/></svg>',
+    shell: '<svg class="ic ic-sm" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>',
+    eye: '<svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>',
+    shield: '<svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
+    zap: '<svg class="ic ic-sm" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>'
+  };
+
+  function agentIconSvg(agent) {
+    if (agent === 'agy') return SVG.agy;
+    if (agent === 'shell') return SVG.shell;
+    return SVG.codex;
+  }
+
   // ---- Theme ----
   function applyTheme(theme) {
     state.theme = theme;
     localStorage.setItem('ssh_ai_theme', theme);
     document.documentElement.setAttribute('data-theme', theme);
     const metaTheme = document.querySelector('meta[name="theme-color"]');
-    if (metaTheme) metaTheme.content = theme === 'light' ? '#f8fafc' : '#0d1117';
+    if (metaTheme) metaTheme.content = theme === 'light' ? '#f8f9fb' : '#09090b';
   }
   applyTheme(state.theme);
 
@@ -63,17 +118,19 @@
   }
 
   function fileIconFor(name, isDir) {
-    if (isDir) return '📁';
+    if (isDir) return SVG.folder;
     const lower = String(name || '').toLowerCase();
-    if (/\.(png|jpe?g|gif|webp|svg|bmp|heic)$/.test(lower)) return '🖼️';
-    if (/\.(docx?|rtf|odt)$/.test(lower)) return '📝';
-    if (/\.(xlsx?|csv)$/.test(lower)) return '📊';
-    if (/\.(pptx?)$/.test(lower)) return '📽️';
-    if (/\.pdf$/.test(lower)) return '📕';
-    if (/\.(zip|tar|gz|7z|rar)$/.test(lower)) return '📦';
-    if (/\.(md|txt|log)$/.test(lower)) return '📄';
-    if (/\.(js|ts|py|go|rs|java|c|cpp|sh|json|yml|yaml|html|css)$/.test(lower)) return '💻';
-    return '📎';
+    if (/\.(png|jpe?g|gif|webp|svg|bmp|heic)$/.test(lower)) return SVG.image;
+    if (/\.(zip|tar|gz|7z|rar)$/.test(lower)) return SVG.archive;
+    if (/\.(js|ts|jsx|tsx|py|go|rs|java|c|cpp|h|sh|json|yml|yaml|html|css|sql)$/.test(lower)) return SVG.code;
+    return SVG.fileText;
+  }
+
+  function fileIconKind(name, isDir) {
+    if (isDir) return 'dir';
+    const lower = String(name || '').toLowerCase();
+    if (/\.(js|ts|jsx|tsx|py|go|rs|java|c|cpp|h|sh|json|yml|yaml|html|css|sql)$/.test(lower)) return 'code';
+    return '';
   }
 
   function isPreviewableInBrowser(name) {
@@ -451,12 +508,15 @@
       const el = document.createElement('div');
       el.className = `list-item ${active ? 'active' : ''}`;
       el.innerHTML = `
-        <span class="host-dot ${h.type === 'local' ? 'local' : ''}"></span>
+        <div class="host-icon-wrap">
+          ${h.type === 'local' ? SVG.server : SVG.monitor}
+          ${active ? '<span class="host-live-dot"></span>' : ''}
+        </div>
         <div class="list-item-main">
           <div class="list-item-title">${escapeHtml(h.name)}</div>
           <div class="list-item-sub">${h.type === 'local' ? '本机运行' : escapeHtml(`${h.usernameMasked}@${h.host}:${h.port}`)}</div>
         </div>
-        <button class="item-action-btn" data-edit-host="${h.id}" title="编辑主机">⋯</button>
+        <button class="item-action-btn" data-edit-host="${h.id}" title="编辑主机" aria-label="编辑主机">${SVG.more}</button>
       `;
 
       el.addEventListener('click', async (e) => {
@@ -617,7 +677,7 @@
           </div>
           <div class="list-item-sub">${agentLabel} · ${escapeHtml(c.cwd || '~')}</div>
         </div>
-        <button class="item-action-btn" data-del-conv="${c.id}" title="删除">🗑</button>
+        <button class="item-action-btn" data-del-conv="${c.id}" title="删除" aria-label="删除对话">${SVG.trash}</button>
       `;
 
       el.addEventListener('click', async (e) => {
@@ -706,34 +766,35 @@
     $('topbar-subtitle').textContent = host
       ? `${host.name}${conv?.cwd ? ` · ${conv.cwd}` : ''}`
       : '点击左上角添加 SSH 主机';
-
-    const badge = $('topbar-agent-badge');
-    const agent = conv?.agent || 'codex';
-    badge.className = `agent-badge ${agent}`;
-    badge.textContent = agent === 'agy' ? 'AGY' : agent === 'shell' ? 'Shell' : 'Codex';
   }
 
   const PERMISSION_MODES = [
     {
       id: 'plan',
-      pill: '📋 只读规划',
-      name: '📋 只读 / 规划模式',
+      pill: '只读',
+      name: '只读 / 规划模式',
       desc: '只查看、分析代码与出方案，不修改文件，也不执行破坏性命令。',
-      flags: 'Codex: read-only · AGY: --mode plan'
+      flags: 'Codex: read-only · AGY: --mode plan',
+      icon: SVG.eye,
+      badgeStyle: 'background:var(--sky-soft);color:var(--sky);border-color:rgba(56,189,248,0.28);'
     },
     {
       id: 'safe',
-      pill: '🛡️ 沙箱编辑',
-      name: '🛡️ 沙箱编辑模式',
+      pill: '沙箱',
+      name: '沙箱编辑模式',
       desc: '允许在当前工作目录内安全编辑文件，限制越权写入与高危命令。',
-      flags: 'Codex: workspace-write · AGY: accept-edits + sandbox'
+      flags: 'Codex: workspace-write · AGY: accept-edits + sandbox',
+      icon: SVG.shield,
+      badgeStyle: 'background:var(--emerald-soft);color:var(--emerald);border-color:rgba(52,211,153,0.28);'
     },
     {
       id: 'full',
-      pill: '⚡ 全自动',
-      name: '⚡ 全自动放行（默认）',
+      pill: '全自动',
+      name: '全自动放行（默认）',
       desc: '跳过权限确认与沙箱限制，全程自动执行（适合可信开发机/沙箱）。',
-      flags: 'Codex: bypass-sandbox · AGY: skip-permissions'
+      flags: 'Codex: bypass-sandbox · AGY: skip-permissions',
+      icon: SVG.zap,
+      badgeStyle: 'background:var(--amber-soft);color:var(--amber);border-color:rgba(251,191,36,0.28);'
     }
   ];
 
@@ -746,46 +807,61 @@
   function renderComposerMeta() {
     const conv = state.activeConv;
     const agent = conv?.agent || 'codex';
-    document.querySelectorAll('.pill-btn').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.agent === agent);
-    });
 
-    const modelPill = $('btn-model-pill');
+    // Update unified Agent + Model chip in Command Dock
+    const agentIconEl = $('agent-chip-icon');
+    const agentNameEl = $('agent-chip-name');
+    const agentModelEl = $('agent-chip-model');
+    if (agentIconEl) {
+      agentIconEl.innerHTML = agentIconSvg(agent);
+      agentIconEl.style.color = agent === 'agy'
+        ? 'var(--accent)'
+        : agent === 'shell'
+          ? 'var(--text-secondary)'
+          : 'var(--emerald)';
+    }
+    if (agentNameEl) {
+      agentNameEl.textContent = agent === 'agy' ? 'Antigravity' : agent === 'shell' ? 'Shell' : 'Codex';
+    }
+
     const permPill = $('btn-perm-pill');
     if (agent === 'shell') {
-      modelPill.classList.add('hidden');
+      if (agentModelEl) agentModelEl.textContent = '';
       permPill?.classList.add('hidden');
     } else {
-      modelPill.classList.remove('hidden');
       const m = conv?.options?.model || '';
       const eff = conv?.options?.effort || '';
       const hostCatalog = state.hostModels[conv?.hostId || state.selectedHostId];
       let label = m;
       if (!label) {
         if (agent === 'codex' && hostCatalog?.codex?.defaultModel) {
-          label = `${hostCatalog.codex.defaultModel} (默认)`;
+          label = hostCatalog.codex.defaultModel;
         } else {
-          label = '默认模型';
+          label = '默认';
         }
       } else if (hostCatalog) {
         const list = agent === 'agy' ? hostCatalog.agy?.models : hostCatalog.codex?.models;
         const found = (list || []).find((x) => x.id === m);
         if (found?.name) label = found.name;
       }
-      modelPill.textContent = `🤖 ${label}${eff ? ` · ${eff}` : ''}`;
+      if (agentModelEl) {
+        agentModelEl.textContent = `· ${label}${eff ? ` (${eff})` : ''}`;
+      }
 
       if (permPill) {
         const perm = resolvePermissionMode(conv?.options);
         const cfg = PERMISSION_MODES.find((p) => p.id === perm) || PERMISSION_MODES[2];
-        permPill.classList.remove('hidden', 'plan', 'safe', 'full');
-        permPill.classList.add(perm);
-        permPill.textContent = cfg.pill;
+        permPill.classList.remove('hidden', 'perm-plan', 'perm-safe', 'perm-full');
+        permPill.classList.add(`perm-${perm}`);
+        const iconWrap = $('perm-chip-icon');
+        const labelWrap = $('perm-chip-label');
+        if (iconWrap) iconWrap.innerHTML = cfg.icon;
+        if (labelWrap) labelWrap.textContent = cfg.pill;
       }
     }
 
-    $('btn-cwd-pill').textContent = `📁 ${conv?.cwd || '~'}`;
     const canSync = Boolean(conv?.remoteSessionId && (conv.agent === 'codex' || conv.agent === 'agy'));
-    $('btn-sync-conv').classList.toggle('hidden', !canSync);
+    $('btn-sync-conv')?.classList.toggle('hidden', !canSync);
     const input = $('prompt-input');
     const handoff = state.activeHandoff;
     const isRunning = Boolean(conv && state.runningConvIds.has(conv.id));
@@ -795,65 +871,63 @@
         : '当前执行中，输入内容可加入追问队列...';
     } else if (agent === 'codex') {
       if (handoff?.needed && handoff.mode === 'incremental') {
-        input.placeholder = '给 Codex CLI 发指令（将续接原会话并同步中间记录）...';
+        input.placeholder = '给 Codex 发指令（将续接原会话并同步中间记录）...';
       } else if (handoff?.needed) {
-        input.placeholder = '给 Codex CLI 发指令（将自动接力前文上下文）...';
+        input.placeholder = '给 Codex 发指令（将自动接力前文上下文）...';
       } else {
-        input.placeholder = '给 Codex CLI 发指令（点 + 可传图/传文件）...';
+        input.placeholder = '给 Codex 发指令，或点 + 上传图片/文件...';
       }
     } else if (agent === 'agy') {
       if (handoff?.needed && handoff.mode === 'incremental') {
-        input.placeholder = '给 Antigravity CLI 发指令（将续接原会话并同步中间记录）...';
+        input.placeholder = '给 Antigravity 发指令（将续接原会话并同步中间记录）...';
       } else if (handoff?.needed) {
-        input.placeholder = '给 Antigravity CLI 发指令（将自动接力前文上下文）...';
+        input.placeholder = '给 Antigravity 发指令（将自动接力前文上下文）...';
       } else {
-        input.placeholder = '给 Antigravity CLI 发指令（点 + 可传图/传文件）...';
+        input.placeholder = '给 Antigravity 发指令，或点 + 上传图片/文件...';
       }
     } else {
       input.placeholder = '输入要在远端执行的 Shell 命令...';
     }
   }
 
-  document.querySelectorAll('.pill-btn').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      if (!state.activeConv) return;
-      const nextAgent = btn.dataset.agent;
-      if (state.activeConv.agent === nextAgent) return;
-      const { conversation, handoffState } = await api(`/api/conversations/${state.activeConv.id}`, {
-        method: 'PATCH',
-        body: { agent: nextAgent }
-      });
-      state.activeConv = conversation;
-      state.activeHandoff = handoffState || null;
-      renderTopbar();
-      renderComposerMeta();
-      renderMessages(false);
-      refreshConversations();
-
-      const agentLabel = nextAgent === 'agy' ? 'Antigravity CLI' : nextAgent === 'shell' ? 'Shell 模式' : 'Codex CLI';
-      if (handoffState?.needed && handoffState.mode === 'incremental') {
-        showToast(`已切回 ${agentLabel}（将续接原会话并同步中间记录）`);
-      } else if (handoffState?.needed && handoffState.mode === 'full') {
-        showToast(`已切换为 ${agentLabel}（下一条消息将自动接力上下文）`);
-      } else if (handoffState?.mode === 'native') {
-        showToast(`已切回 ${agentLabel}（继续原有会话）`);
-      } else {
-        showToast(`已切换为 ${agentLabel}`);
-      }
-    });
-  });
-
-  $('btn-cwd-pill').addEventListener('click', async () => {
-    if (!state.activeConv) return;
-    const next = prompt('设置远端工作目录 (cwd)：', state.activeConv.cwd || '~');
-    if (next === null) return;
-    const { conversation } = await api(`/api/conversations/${state.activeConv.id}`, {
+  async function switchConversationAgent(nextAgent) {
+    if (!state.activeConv || state.activeConv.agent === nextAgent) return;
+    const { conversation, handoffState } = await api(`/api/conversations/${state.activeConv.id}`, {
       method: 'PATCH',
-      body: { cwd: next.trim() || '~' }
+      body: { agent: nextAgent }
     });
     state.activeConv = conversation;
+    state.activeHandoff = handoffState || null;
     renderTopbar();
     renderComposerMeta();
+    renderMessages(false);
+    refreshConversations();
+
+    const agentLabel = nextAgent === 'agy' ? 'Antigravity' : nextAgent === 'shell' ? 'Shell 模式' : 'Codex';
+    if (handoffState?.needed && handoffState.mode === 'incremental') {
+      showToast(`已切回 ${agentLabel}（将续接原会话并同步中间记录）`);
+    } else if (handoffState?.needed && handoffState.mode === 'full') {
+      showToast(`已切换为 ${agentLabel}（下一条消息将自动接力上下文）`);
+    } else if (handoffState?.mode === 'native') {
+      showToast(`已切回 ${agentLabel}（继续原有会话）`);
+    } else {
+      showToast(`已切换为 ${agentLabel}`);
+    }
+  }
+
+  document.querySelectorAll('.agent-seg-item').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const nextAgent = btn.dataset.agent;
+      await switchConversationAgent(nextAgent);
+      const hostId = state.activeConv?.hostId || state.selectedHostId;
+      renderModelPickerBody(state.hostModels[hostId] || null);
+      if (nextAgent !== 'shell' && hostId && !state.hostModels[hostId]) {
+        try {
+          const catalog = await ensureHostModels(hostId, false);
+          renderModelPickerBody(catalog);
+        } catch {}
+      }
+    });
   });
 
   // ---- Chat Attachment Uploads ----
@@ -870,7 +944,7 @@
     strip.innerHTML = state.pendingAttachments.map((att, idx) => {
       const thumb = att.isImage && att.path && !att.uploading
         ? `<img src="${buildFileDownloadUrl(hostId, att.path, true)}" alt="" />`
-        : `<span style="font-size:20px;">${att.uploading ? '⏳' : fileIconFor(att.name, false)}</span>`;
+        : `<span style="display:inline-flex;align-items:center;color:var(--text-secondary);">${att.uploading ? SVG.clock : fileIconFor(att.name, false)}</span>`;
       return `
         <div class="pending-chip">
           ${thumb}
@@ -878,7 +952,7 @@
             <div class="pending-chip-name">${escapeHtml(att.name)}</div>
             <div class="pending-chip-size">${att.uploading ? '上传中...' : formatBytes(att.size)}</div>
           </div>
-          <button type="button" class="pending-chip-remove" data-remove-att="${idx}">✕</button>
+          <button type="button" class="pending-chip-remove" data-remove-att="${idx}" aria-label="移除">${SVG.close}</button>
         </div>
       `;
     }).join('');
@@ -980,13 +1054,13 @@
         return `
           <div class="file-card" style="flex-direction:column;align-items:stretch;">
             <div style="display:flex;align-items:center;gap:10px;">
-              <div class="file-card-icon">🖼️</div>
+              <div class="file-card-icon">${SVG.image}</div>
               <div class="file-card-info">
                 <div class="file-card-name">${escapeHtml(f.name)}</div>
                 <div class="file-card-meta">${formatBytes(f.size)} · ${escapeHtml(f.path)}</div>
               </div>
               <div class="file-card-actions">
-                <a class="file-action-link primary" href="${dlUrl}" download="${escapeHtml(f.name)}">下载</a>
+                <a class="file-action-link primary" href="${dlUrl}" download="${escapeHtml(f.name)}">${SVG.download}<span>下载</span></a>
               </div>
             </div>
             <img class="output-image-preview" src="${inlineUrl}" data-preview-path="${encodedPath}" data-preview-name="${encodedName}" alt="${escapeHtml(f.name)}" loading="lazy" />
@@ -1000,14 +1074,14 @@
 
       return `
         <div class="file-card">
-          <div class="file-card-icon">${fileIconFor(f.name, false)}</div>
+          <div class="file-card-icon ${fileIconKind(f.name, false)}">${fileIconFor(f.name, false)}</div>
           <div class="file-card-info">
             <div class="file-card-name">${escapeHtml(f.name)}</div>
             <div class="file-card-meta">${formatBytes(f.size)} · ${escapeHtml(f.path)}</div>
           </div>
           <div class="file-card-actions">
             ${previewBtn}
-            <a class="file-action-link primary" href="${dlUrl}" download="${escapeHtml(f.name)}">下载</a>
+            <a class="file-action-link primary" href="${dlUrl}" download="${escapeHtml(f.name)}">${SVG.download}<span>下载</span></a>
           </div>
         </div>
       `;
@@ -1015,7 +1089,7 @@
 
     return `
       <div class="output-files-box">
-        <div class="output-files-title">📎 生成 / 相关文件（点击即可下载到手机）</div>
+        <div class="output-files-title">${SVG.paperclip}<span>生成 / 相关文件</span></div>
         ${cards}
       </div>
     `;
@@ -1028,7 +1102,7 @@
       const openAttr = msg.status === 'streaming' && !msg.content ? 'open' : '';
       parts.push(`
         <details class="thinking-box" ${openAttr}>
-          <summary><span>💭</span><span>思考过程</span></summary>
+          <summary>${SVG.chevRight}<span>思考过程</span></summary>
           <div class="thinking-body">${escapeHtml(msg.thinking)}</div>
         </details>
       `);
@@ -1046,6 +1120,7 @@
               <span class="tool-status-dot ${t.status || 'done'}"></span>
               <span class="tool-name">${escapeHtml(t.name || 'Tool')}</span>
               <span class="tool-title">${escapeHtml(t.title || '')}</span>
+              ${SVG.chevRight}
             </summary>
             <div class="tool-body">${escapeHtml(bodyText)}</div>
           </details>
@@ -1085,7 +1160,7 @@
     }
 
     if (msg.status === 'steered') {
-      parts.push(`<div class="msg-steered-note">↪ 本轮已由后续引导指令提前中止并转向</div>`);
+      parts.push(`<div class="msg-steered-note">${SVG.cornerRight}<span>本轮已由后续引导指令提前中止并转向</span></div>`);
     }
 
     if (msg.error) {
@@ -1132,9 +1207,15 @@
       const hostName = host ? host.name : '未配置主机';
       container.innerHTML = `
         <div class="empty-state">
-          <img src="/icon.svg" alt="" />
+          <div class="empty-brand-mark">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="5 8 10 12 5 16"></polyline>
+              <line x1="12" y1="16" x2="18" y2="16"></line>
+              <path d="M17.5 4.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z" fill="#38bdf8" stroke="none"></path>
+            </svg>
+          </div>
           <h3>随时随地指挥远端 AI</h3>
-          <p>当前主机：<strong>${escapeHtml(hostName)}</strong><br/>支持点左下角 <strong>+</strong> 上传图片或文档给 AI，AI 生成的 Word/PDF/图片会自动出现下载卡片，也可在顶部「文件」页随时互传。</p>
+          <p>当前主机：<strong>${escapeHtml(hostName)}</strong><br/>支持点左下角 <strong>+</strong> 上传图片或文档，AI 生成的 Word/PDF/图片会自动出现预览与下载卡片，也可在顶部「文件」页随时互传。</p>
           <div class="quick-chips">
             <button class="quick-chip" data-prompt="查看当前目录结构和 git 状态">查看项目状态</button>
             <button class="quick-chip" data-prompt="帮我检查当前服务器磁盘、内存和运行中的服务">检查服务器状态</button>
@@ -1154,9 +1235,7 @@
     container.innerHTML = '';
     const fallbackAgent = conv.agent || 'codex';
     const hostId = conv.hostId;
-
     const agentLabelOf = (a) => (a === 'agy' ? 'Antigravity' : a === 'shell' ? 'Shell' : 'Codex');
-    const avatarTextOf = (a) => (a === 'agy' ? 'AG' : a === 'shell' ? '$_' : 'CX');
 
     for (const msg of conv.messages) {
       const row = document.createElement('div');
@@ -1170,11 +1249,13 @@
       } else {
         const msgAgent = msg.agent || fallbackAgent;
         const handoffBadge = buildHandoffBadgeHtml(msg.handoff);
-        const steerBadge = msg.steered ? `<span class="steer-badge">🎯 中途引导</span>` : '';
+        const steerBadge = msg.steered ? `<span class="steer-badge">${SVG.steer}<span>中途引导</span></span>` : '';
+        const modelTag = msg.model ? `<span class="assistant-model-tag">${escapeHtml(msg.model)}</span>` : '';
         row.innerHTML = `
           <div class="msg-assistant-header">
-            <span class="assistant-avatar ${msgAgent}">${avatarTextOf(msgAgent)}</span>
+            <span class="assistant-avatar ${msgAgent}">${agentIconSvg(msgAgent)}</span>
             <span>${agentLabelOf(msgAgent)}</span>
+            ${modelTag}
             ${steerBadge}
             ${handoffBadge}
           </div>
@@ -1197,7 +1278,7 @@
       : '前文';
     const prefix = handoff.mode === 'incremental' ? '增量接力自' : '接力自';
     const count = handoff.messageCount ? `（已交接 ${handoff.messageCount} 条记录）` : '';
-    return `<span class="handoff-badge" title="${escapeHtml(`${prefix} ${fromText}${count}`)}">🔄 ${escapeHtml(prefix)} ${escapeHtml(fromText)}</span>`;
+    return `<span class="handoff-badge" title="${escapeHtml(`${prefix} ${fromText}${count}`)}">${SVG.handoff}<span>${escapeHtml(prefix)} ${escapeHtml(fromText)}</span></span>`;
   }
 
   function updateAssistantMessageDom(msg) {
@@ -1246,6 +1327,21 @@
   });
 
   // ---- Queued Follow-Up Prompts UI ----
+  function syncDockTrayVisibility() {
+    const tray = $('dock-status-tray');
+    if (!tray) return;
+    const isRunning = Boolean(state.activeConv && state.runningConvIds.has(state.activeConv.id));
+    const hasQueue = Boolean(state.activeConv && (state.activeQueue || []).length > 0);
+    tray.classList.toggle('hidden', !isRunning && !hasQueue);
+    const lbl = $('running-mode-label');
+    if (lbl && isRunning) {
+      const qLen = (state.activeQueue || []).length;
+      if (lbl.textContent !== '正在转向引导...') {
+        lbl.textContent = qLen > 0 ? `AI 执行中 · 队列 ${qLen} 条` : 'AI 执行中';
+      }
+    }
+  }
+
   function renderQueuedPrompts() {
     const wrap = $('queued-prompts');
     if (!wrap) return;
@@ -1254,27 +1350,32 @@
     if (!conv || list.length === 0) {
       wrap.classList.add('hidden');
       wrap.innerHTML = '';
+      syncDockTrayVisibility();
       return;
     }
 
     const isRunning = state.runningConvIds.has(conv.id);
     wrap.classList.remove('hidden');
 
-    const titleText = isRunning
-      ? `⏳ 追问队列（${list.length} 条，本轮完成后自动发送）`
-      : `⏸️ 队列已暂停（${list.length} 条待发送）`;
-
-    const runBtn = !isRunning
-      ? `<button type="button" class="queued-action-btn primary" data-q-run="1">▶ 继续发送</button>`
+    const pausedHeader = !isRunning
+      ? `
+        <div class="queued-header">
+          <span>队列已暂停 · ${list.length} 条待发送</span>
+          <div class="queued-header-actions">
+            <button type="button" class="queued-action-btn primary" data-q-run="1">继续发送</button>
+            <button type="button" class="queued-action-btn" data-q-clear="1">清空</button>
+          </div>
+        </div>
+      `
       : '';
 
     const itemsHtml = list.map((item, idx) => {
       const attCount = Array.isArray(item.attachments) ? item.attachments.length : 0;
       const preview = (item.prompt || '').replace(/\s+/g, ' ').trim() || (attCount > 0 ? `[发送 ${attCount} 个附件]` : '');
-      const attBadge = attCount > 0 ? `<span class="queued-item-att">📎${attCount}</span>` : '';
+      const attBadge = attCount > 0 ? `<span class="queued-item-att">${SVG.paperclip}${attCount}</span>` : '';
       const steerBtn = isRunning
-        ? `<button type="button" class="queued-steer-btn" data-q-steer="${escapeHtml(item.id)}" title="立即发出引导（中止当前轮并优先执行此条）">🎯 引导</button>`
-        : `<button type="button" class="queued-steer-btn" data-q-steer="${escapeHtml(item.id)}" title="立即发送此条">▶ 发送</button>`;
+        ? `<button type="button" class="queued-steer-btn" data-q-steer="${escapeHtml(item.id)}" title="立即发出引导（中止当前轮并优先执行此条）">${SVG.steer}<span>引导</span></button>`
+        : `<button type="button" class="queued-steer-btn" data-q-steer="${escapeHtml(item.id)}" title="立即发送此条">${SVG.play}<span>发送</span></button>`;
       return `
         <div class="queued-item" data-q-id="${escapeHtml(item.id)}">
           <span class="queued-item-num">${idx + 1}</span>
@@ -1282,23 +1383,15 @@
           ${attBadge}
           <div class="queued-item-btns">
             ${steerBtn}
-            <button type="button" class="queued-icon-btn" data-q-edit="${escapeHtml(item.id)}" title="拉回输入框编辑">✎</button>
-            <button type="button" class="queued-icon-btn" data-q-remove="${escapeHtml(item.id)}" title="移出队列">✕</button>
+            <button type="button" class="ghost-icon-btn" data-q-edit="${escapeHtml(item.id)}" title="拉回输入框编辑" aria-label="编辑">${SVG.edit}</button>
+            <button type="button" class="ghost-icon-btn" data-q-remove="${escapeHtml(item.id)}" title="移出队列" aria-label="移除">${SVG.close}</button>
           </div>
         </div>
       `;
     }).join('');
 
-    wrap.innerHTML = `
-      <div class="queued-header">
-        <span>${titleText}</span>
-        <div class="queued-header-actions">
-          ${runBtn}
-          <button type="button" class="queued-action-btn" data-q-clear="1">清空</button>
-        </div>
-      </div>
-      <div class="queued-list">${itemsHtml}</div>
-    `;
+    wrap.innerHTML = `${pausedHeader}<div class="queued-list">${itemsHtml}</div>`;
+    syncDockTrayVisibility();
 
     wrap.querySelector('[data-q-run]')?.addEventListener('click', () => {
       if (!state.chatWs || state.chatWs.readyState !== 1) {
@@ -1386,6 +1479,7 @@
 
     stopBtn?.classList.toggle('hidden', !isRunning);
     modeBar?.classList.toggle('hidden', !isRunning);
+    syncDockTrayVisibility();
     document.querySelectorAll('.running-mode-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset.runningMode === state.runningSendMode);
     });
@@ -1555,12 +1649,12 @@
 
         if (item.isDir) {
           row.innerHTML = `
-            <div class="file-card-icon">📁</div>
+            <div class="file-card-icon dir">${SVG.folder}</div>
             <div class="file-card-info">
               <div class="file-card-name">${escapeHtml(item.name)}</div>
               <div class="file-card-meta">文件夹 · ${timeStr}</div>
             </div>
-            <span style="color:var(--text-muted);font-size:18px;">›</span>
+            <span style="color:var(--text-tertiary);display:inline-flex;">${SVG.chevRight}</span>
           `;
           row.addEventListener('click', () => loadFilesDir(item.path));
         } else {
@@ -1571,15 +1665,15 @@
             : fileIconFor(item.name, false);
 
           row.innerHTML = `
-            <div class="file-card-icon">${iconInner}</div>
+            <div class="file-card-icon ${fileIconKind(item.name, false)}">${iconInner}</div>
             <div class="file-card-info">
               <div class="file-card-name">${escapeHtml(item.name)}</div>
               <div class="file-card-meta">${formatBytes(item.size)} · ${timeStr}</div>
             </div>
             <div class="file-row-btns">
-              <button type="button" class="file-action-link secondary" data-send-ai="1">发给AI</button>
+              <button type="button" class="file-action-link secondary" data-send-ai="1">发给 AI</button>
               <a class="file-action-link primary" href="${dlUrl}" download="${escapeHtml(item.name)}">下载</a>
-              <button type="button" class="item-action-btn" data-del-file="1" title="删除">🗑</button>
+              <button type="button" class="item-action-btn" data-del-file="1" title="删除" aria-label="删除文件">${SVG.trash}</button>
             </div>
           `;
 
@@ -2014,8 +2108,16 @@
     const currentModel = conv.options?.model || '';
     const currentEffort = conv.options?.effort || '';
 
-    $('model-modal-title').textContent =
-      agent === 'agy' ? 'Antigravity 模型选择' : 'Codex 模型与推理强度';
+    document.querySelectorAll('.agent-seg-item').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.agent === agent);
+    });
+
+    const isShell = agent === 'shell';
+    $('agent-model-panel')?.classList.toggle('hidden', isShell);
+    $('agent-shell-panel')?.classList.toggle('hidden', !isShell);
+    $('btn-refresh-models')?.classList.toggle('hidden', isShell);
+    if (isShell) return;
+
     $('custom-model-input').value = currentModel;
 
     const list = agent === 'agy'
@@ -2083,7 +2185,7 @@
             <div class="model-option-name">${escapeHtml(m.name)}</div>
             <div class="model-option-id">${escapeHtml(m.subtitle)}</div>
           </div>
-          ${active ? '<span class="model-check">✓</span>' : ''}
+          ${active ? `<span class="model-check">${SVG.check}</span>` : ''}
         </button>
       `;
     }).join('');
@@ -2110,8 +2212,14 @@
     if (!hostId) return;
 
     $('model-modal').classList.remove('hidden');
+    if (state.activeConv.agent === 'shell') {
+      renderModelPickerBody(state.hostModels[hostId] || null);
+      return;
+    }
+
     if (forceRefresh || !state.hostModels[hostId]) {
-      $('model-list').innerHTML = `<div style="padding:18px;text-align:center;color:var(--text-muted);">正在从远端主机拉取模型列表...</div>`;
+      renderModelPickerBody(null);
+      $('model-list').innerHTML = `<div class="empty-muted">正在从远端主机拉取模型列表...</div>`;
     } else {
       renderModelPickerBody(state.hostModels[hostId]);
     }
@@ -2542,12 +2650,13 @@
       const active = m.id === current;
       return `
         <button type="button" class="model-option ${active ? 'active' : ''}" data-perm-mode="${m.id}">
+          <span class="assistant-avatar" style="${m.badgeStyle}">${m.icon}</span>
           <div class="model-option-main">
             <div class="model-option-name">${escapeHtml(m.name)}</div>
             <div class="perm-option-desc">${escapeHtml(m.desc)}</div>
             <div class="perm-option-flags">${escapeHtml(m.flags)}</div>
           </div>
-          ${active ? '<span class="model-check">✓</span>' : ''}
+          ${active ? `<span class="model-check">${SVG.check}</span>` : ''}
         </button>
       `;
     }).join('');

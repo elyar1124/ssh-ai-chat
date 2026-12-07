@@ -590,18 +590,29 @@ app.get('/vendor/novnc/*', (req, res) => {
   sendStaticAsset(req, res, resolved, ct, IMMUTABLE_CACHE);
 });
 
-const ASSET_VERSION = String(Date.now());
+function getAssetVersion(relFile) {
+  try {
+    return String(Math.trunc(fs.statSync(path.join(PUBLIC_DIR, relFile)).mtimeMs));
+  } catch {
+    return String(Date.now());
+  }
+}
 
 function sendVersionedHtml(req, res, htmlFile) {
   const htmlPath = path.join(PUBLIC_DIR, htmlFile);
+  const cssVer = getAssetVersion('styles.css');
+  const appVer = getAssetVersion('app.js');
+  const deskVer = getAssetVersion('desktop.js');
   const html = fs
     .readFileSync(htmlPath, 'utf8')
-    .replace('/styles.css', `/styles.css?v=${ASSET_VERSION}`)
-    .replace('/app.js', `/app.js?v=${ASSET_VERSION}`)
-    .replace('/desktop.js', `/desktop.js?v=${ASSET_VERSION}`);
+    .replace('/styles.css', `/styles.css?v=${cssVer}`)
+    .replace('/app.js', `/app.js?v=${appVer}`)
+    .replace('/desktop.js', `/desktop.js?v=${deskVer}`);
   const buf = Buffer.from(html, 'utf8');
   const enc = pickEncoding(req);
   res.setHeader('Cache-Control', NO_STORE_CACHE);
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('Vary', 'Accept-Encoding');
   if (enc === 'br') {
