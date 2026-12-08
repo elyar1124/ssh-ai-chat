@@ -159,8 +159,19 @@ async function resolveSftpPath(sftp, p) {
  */
 export async function listDirectory(hostConfig, dirPath = '~') {
   if (hostConfig.type === 'local') {
-    const absDir = resolveLocalPath(dirPath);
-    const items = await fsp.readdir(absDir, { withFileTypes: true });
+    let absDir = resolveLocalPath(dirPath);
+    let items;
+    try {
+      items = await fsp.readdir(absDir, { withFileTypes: true });
+    } catch (err) {
+      const home = os.homedir();
+      if (absDir !== home && (err?.code === 'ENOENT' || err?.code === 'ENOTDIR')) {
+        absDir = home;
+        items = await fsp.readdir(absDir, { withFileTypes: true });
+      } else {
+        throw err;
+      }
+    }
     const entries = [];
 
     for (const item of items) {
@@ -196,8 +207,19 @@ export async function listDirectory(hostConfig, dirPath = '~') {
   const conn = await connectSSH(hostConfig);
   try {
     const sftp = await getSftp(conn);
-    const absDir = await resolveSftpPath(sftp, dirPath);
-    const rawList = await sftpReaddir(sftp, absDir);
+    const home = await sftpRealpath(sftp, '.');
+    let absDir = await resolveSftpPath(sftp, dirPath);
+    let rawList;
+    try {
+      rawList = await sftpReaddir(sftp, absDir);
+    } catch (err) {
+      if (absDir !== home) {
+        absDir = home;
+        rawList = await sftpReaddir(sftp, absDir);
+      } else {
+        throw err;
+      }
+    }
 
     const entries = rawList
       .filter((item) => item.filename !== '.' && item.filename !== '..')
@@ -257,7 +279,13 @@ export async function uploadFile(hostConfig, dirPath, rawFileName, buffer, { mod
   const conn = await connectSSH(hostConfig);
   try {
     const sftp = await getSftp(conn);
-    const baseDir = await resolveSftpPath(sftp, dirPath);
+    const home = await sftpRealpath(sftp, '.');
+    let baseDir = await resolveSftpPath(sftp, dirPath);
+    try {
+      await sftpStat(sftp, baseDir);
+    } catch {
+      baseDir = home;
+    }
     const targetDir = mode === 'chat' ? path.posix.join(baseDir, '.ssh-ai-uploads') : baseDir;
     await sftpEnsureDir(sftp, targetDir);
     const fullPath = path.posix.join(targetDir, finalName);
@@ -400,13 +428,14 @@ export async function detectOutputFiles(hostConfig, cwd, candidatePaths = [], tu
     '            seen[p] = {"path": p, "name": os.path.basename(p), "size": st.st_size, "mtime": st.st_mtime}',
     '    except OSError: pass',
     'for c in cfg["candidates"]: add(c)',
-    'skip_dirs = {".git", "node_modules", ".ssh-ai-uploads", "__pycache__", ".venv", "venv", ".cache", ".next", "dist", "ssh-ai-chat"}',
+    'skip_dirs = {".git", "node_modules", ".ssh-ai-uploads", "__pycache__", ".venv", "venv", ".cache", ".next", "dist", "ssh-ai-chat", "Library", "Applications", "Movies", "Music", "Pictures", "Public"}',
+    'skip_exts = (".plist", ".keychain-db", ".db-wal", ".db-shm", ".lock")',
     'for root, dirs, files in os.walk(cwd):',
     '    rel = os.path.relpath(root, cwd)',
     '    depth = 0 if rel == "." else rel.count(os.sep) + 1',
     '    dirs[:] = [d for d in dirs if d not in skip_dirs and not d.startswith(".")] if depth < 2 else []',
     '    for f in files:',
-    '        if f.startswith(".") or f in ("state.json", "state.json.tmp"): continue',
+    '        if f.startswith(".") or f in ("state.json", "state.json.tmp") or f.endswith(skip_exts): continue',
     '        fp = os.path.join(root, f)',
     '        try:',
     '            st = os.stat(fp)',

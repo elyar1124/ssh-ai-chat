@@ -80,14 +80,14 @@ export function resolveAgentActionCommand(agentDef, detectedInfo = {}, action = 
 
   if (action === 'install') {
     if (agentDef.installCmd) return agentDef.installCmd;
-    if (agentDef.npmPackage) return `npm install -g ${agentDef.npmPackage}@latest`;
+    if (agentDef.npmPackage) return `npm install -g ${agentDef.npmPackage}@latest --include=optional`;
     return null;
   }
 
   // Update strategy based on detected installation method
   const method = detectedInfo?.installMethod || '';
   if (method === 'npm' && agentDef.npmPackage) {
-    return `npm install -g ${agentDef.npmPackage}@latest`;
+    return `npm install -g ${agentDef.npmPackage}@latest --include=optional`;
   }
   if (method === 'bun' && agentDef.npmPackage) {
     return `bun add -g ${agentDef.npmPackage}@latest`;
@@ -96,7 +96,7 @@ export function resolveAgentActionCommand(agentDef, detectedInfo = {}, action = 
     return agentDef.selfUpdateCmd;
   }
   if (agentDef.npmPackage) {
-    return `npm install -g ${agentDef.npmPackage}@latest`;
+    return `npm install -g ${agentDef.npmPackage}@latest --include=optional`;
   }
   return null;
 }
@@ -180,8 +180,11 @@ export function runAgentUpdateStream(hostConfig, { agentId, action = 'update', d
   }
 
   const fullCmd = [
-    'export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:$HOME/.bun/bin:/usr/local/bin:$PATH"',
+    'export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:$HOME/.bun/bin:$HOME/.volta/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:$PATH"',
+    '[ -d "$HOME/.nvm/versions/node" ] && for _v in $(ls -1 "$HOME/.nvm/versions/node" 2>/dev/null); do [ -d "$HOME/.nvm/versions/node/$_v/bin" ] && PATH="$HOME/.nvm/versions/node/$_v/bin:$PATH"; done',
     '[ -f "$HOME/.profile" ] && . "$HOME/.profile" 2>/dev/null || true',
+    '[ -f "$HOME/.zprofile" ] && . "$HOME/.zprofile" 2>/dev/null || true',
+    'if [ "$(uname -s 2>/dev/null)" = "Darwin" ] && [ -z "${https_proxy:-}${HTTPS_PROXY:-}${all_proxy:-}${ALL_PROXY:-}" ]; then eval "$(scutil --proxy 2>/dev/null | awk \'/HTTPEnable/{he=$3} /HTTPProxy/{hp=$3} /HTTPPort/{hpt=$3} /HTTPSEnable/{se=$3} /HTTPSProxy/{sp=$3} /HTTPSPort/{spt=$3} /SOCKSEnable/{ke=$3} /SOCKSProxy/{kp=$3} /SOCKSPort/{kpt=$3} END{if(he==1&&hp&&hpt) printf "export http_proxy=http://%s:%s HTTP_PROXY=http://%s:%s; ",hp,hpt,hp,hpt; if(se==1&&sp&&spt) printf "export https_proxy=http://%s:%s HTTPS_PROXY=http://%s:%s; ",sp,spt,sp,spt; if(ke==1&&kp&&kpt) printf "export all_proxy=socks5://%s:%s ALL_PROXY=socks5://%s:%s; ",kp,kpt,kp,kpt}\')"; fi',
     rawCmd
   ].join('; ');
 

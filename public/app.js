@@ -1385,7 +1385,8 @@
       openHostModal(null);
       return;
     }
-    const targetCwd = cwdOverride || state.activeConv?.cwd || host.defaultCwd || '~';
+    const sameHostCwd = state.activeConv?.hostId === host.id ? state.activeConv.cwd : null;
+    const targetCwd = cwdOverride || sameHostCwd || host.defaultCwd || '~';
     const { conversation } = await api('/api/conversations', {
       method: 'POST',
       body: {
@@ -2506,7 +2507,14 @@
         listEl.appendChild(row);
       }
     } catch (err) {
-      listEl.innerHTML = `<div style="padding:20px;color:var(--danger);">读取失败：${escapeHtml(err.message)}</div>`;
+      listEl.innerHTML = `
+        <div style="padding:20px;display:flex;flex-direction:column;align-items:flex-start;gap:10px;">
+          <div style="color:var(--rose);font-size:13px;">读取失败：${escapeHtml(err.message)}</div>
+          <div style="color:var(--text-tertiary);font-size:12px;">若在 macOS 上访问桌面/文稿/下载目录受限，请在「系统设置 → 隐私与安全性 → 完全磁盘访问权限」开启远程登录（sshd）。</div>
+          <button type="button" id="btn-files-go-home" class="btn-secondary sm">回到主目录 (~)</button>
+        </div>
+      `;
+      $('btn-files-go-home')?.addEventListener('click', () => loadFilesDir('~'));
     }
   }
 

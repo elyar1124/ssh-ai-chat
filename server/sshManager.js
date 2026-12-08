@@ -230,9 +230,10 @@ export function execOnce(hostConfig, command, timeoutMs = 15000) {
 export async function testHost(hostConfig) {
   const aiDefs = AGENT_REGISTRY.filter((a) => a.isAi);
   const pyCode = [
-    'import json, os, platform, shutil, subprocess',
+    'import glob, json, os, platform, shutil, subprocess',
     'env = os.environ.copy()',
-    'extra_paths = [os.path.expanduser("~/.local/bin"), os.path.expanduser("~/.npm-global/bin"), os.path.expanduser("~/.bun/bin"), "/usr/local/bin"]',
+    'nvm_bins = sorted(glob.glob(os.path.expanduser("~/.nvm/versions/node/*/bin")), reverse=True)',
+    'extra_paths = [os.path.expanduser("~/.local/bin"), os.path.expanduser("~/.npm-global/bin"), os.path.expanduser("~/.bun/bin"), os.path.expanduser("~/.volta/bin"), "/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin"] + nvm_bins[:2]',
     'env["PATH"] = ":".join(extra_paths) + ":" + env.get("PATH", "")',
     `defs = ${JSON.stringify(aiDefs.map((a) => ({ id: a.id, binary: a.binary, versionArgs: a.versionArgs || ['--version'] })))}`,
     'agents = {}',

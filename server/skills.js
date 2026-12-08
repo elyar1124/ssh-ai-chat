@@ -153,7 +153,10 @@ def list_subdirs(base_dir, skip_hidden=True):
     return out
 
 def scan_all_skills():
-    env_path = os.path.expanduser('~/.local/bin') + ':' + os.path.expanduser('~/.npm-global/bin') + ':' + os.path.expanduser('~/.bun/bin') + ':/usr/local/bin:' + os.environ.get('PATH', '')
+    import glob
+    nvm_bins = sorted(glob.glob(os.path.expanduser('~/.nvm/versions/node/*/bin')), reverse=True)
+    extra_p = [os.path.expanduser('~/.local/bin'), os.path.expanduser('~/.npm-global/bin'), os.path.expanduser('~/.bun/bin'), os.path.expanduser('~/.volta/bin'), '/opt/homebrew/bin', '/opt/homebrew/sbin', '/usr/local/bin'] + nvm_bins[:2]
+    env_path = ':'.join(extra_p) + ':' + os.environ.get('PATH', '')
     enabled_set = set(PAYLOAD.get('enabledAgents') or []) if PAYLOAD.get('enabledAgents') else None
     agents_info = []
     for aid in ALL_AGENT_IDS:

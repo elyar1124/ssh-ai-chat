@@ -42,6 +42,9 @@ function buildScanEnv() {
     path.join(home, '.local', 'bin'),
     path.join(home, '.npm-global', 'bin'),
     path.join(home, '.bun', 'bin'),
+    path.join(home, '.volta', 'bin'),
+    '/opt/homebrew/bin',
+    '/opt/homebrew/sbin',
     '/usr/local/bin'
   ];
   return {
