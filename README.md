@@ -2,7 +2,7 @@
 
 A mobile-first **Multi-Agent AI Chat + SSH Remote Control PWA** designed for iPhone and mobile browsers. Drive **Antigravity (`agy`)**, **Codex CLI (`codex`)**, **Claude Code (`claude`)**, **OpenCode (`opencode`)**, **Gemini CLI (`gemini`)**, and **Shell** on local or remote SSH hosts (InstaBox, Linux servers, or your own Mac/PC) with a studio-grade mobile experience.
 
-专为手机端（iPhone / Android PWA）打造的 **多 Agent AI 对话 + SSH 远程控制台**，支持自动扫描并灵活接入远端/本机上的 **Antigravity (`agy`)**、**Codex CLI**、**Claude Code**、**OpenCode**、**Gemini CLI** 与 **Shell**，并支持跨 Agent 上下文接力与 Skills 统一同步。
+专为手机端（iPhone / Android PWA）打造的 **多 Agent AI 对话 + SSH 远程控制台**，支持自动扫描、灵活接入与一键更新远端/本机上的 **Antigravity (`agy`)**、**Codex CLI**、**Claude Code**、**OpenCode**、**Gemini CLI** 与 **Shell**，并支持跨 Agent 上下文接力与 Skills 统一同步。
 
 ---
 
@@ -12,6 +12,9 @@ A mobile-first **Multi-Agent AI Chat + SSH Remote Control PWA** designed for iPh
   * Built-in adapters for **Antigravity (`agy`)**, **Codex**, **Claude Code**, **OpenCode**, **Gemini CLI**, and **Shell**.
   * **Interactive Setup Wizard** (`./install.sh` / `npm run setup`): scans installed CLI agents & versions on your machine and lets you pick which ones to enable.
   * **Per-Host Agent Configuration**: automatically probes each SSH host on connection and lets you toggle enabled agents per host right from the UI.
+* **Agent Version Check & One-Tap Streaming Update / Install（Agent 版本检测与一键流式更新/安装）**
+  * Compares each host's installed CLI version against npm registry latest releases (`v0.172.0 → v0.174.0`) and detects install method (`npm` / `bun` / `brew` / standalone binary) automatically.
+  * One-tap **Update**, **Update All**, or **Install** missing agents (e.g., Gemini CLI) with a real-time SSE terminal log console and active-turn safety protection.
 * **Cross-Agent Session Handoff（跨 Agent 无缝上下文接力）**
   * Switch freely between any enabled AI agents (e.g., Antigravity ↔ Codex ↔ Claude Code ↔ OpenCode) inside the same conversation.
   * Automatically tracks each agent's native session ID and performs **full or incremental delta context handoff** so you never lose context.

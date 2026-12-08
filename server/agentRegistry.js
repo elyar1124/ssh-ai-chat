@@ -19,7 +19,10 @@ export const AGENT_REGISTRY = [
     skillsRelDir: '.gemini/config/skills',
     accent: 'accent',
     description: 'Google Antigravity CLI Agent（内置多模型与工具流）',
-    defaultEfforts: ['low', 'medium', 'high', 'max']
+    defaultEfforts: ['low', 'medium', 'high', 'max'],
+    npmPackage: null,
+    selfUpdateCmd: 'agy update',
+    installCmd: null
   },
   {
     id: 'codex',
@@ -35,7 +38,10 @@ export const AGENT_REGISTRY = [
     skillsRelDir: '.codex/skills',
     accent: 'emerald',
     description: 'OpenAI Codex CLI Agent（支持沙箱与推理强度）',
-    defaultEfforts: ['low', 'medium', 'high', 'xhigh']
+    defaultEfforts: ['low', 'medium', 'high', 'xhigh'],
+    npmPackage: '@openai/codex',
+    selfUpdateCmd: null,
+    installCmd: 'npm install -g @openai/codex@latest'
   },
   {
     id: 'claude',
@@ -51,7 +57,10 @@ export const AGENT_REGISTRY = [
     skillsRelDir: '.claude/skills',
     accent: 'amber',
     description: 'Anthropic Claude Code CLI（stream-json + 会话续接）',
-    defaultEfforts: ['low', 'medium', 'high', 'max']
+    defaultEfforts: ['low', 'medium', 'high', 'max'],
+    npmPackage: '@anthropic-ai/claude-code',
+    selfUpdateCmd: 'claude update',
+    installCmd: 'npm install -g @anthropic-ai/claude-code@latest'
   },
   {
     id: 'opencode',
@@ -67,7 +76,10 @@ export const AGENT_REGISTRY = [
     skillsRelDir: '.config/opencode/skills',
     accent: 'sky',
     description: '开源多模型 Coding Agent（DeepSeek / OpenRouter / Ollama 等）',
-    defaultEfforts: ['low', 'medium', 'high', 'max']
+    defaultEfforts: ['low', 'medium', 'high', 'max'],
+    npmPackage: 'opencode-ai',
+    selfUpdateCmd: 'opencode upgrade',
+    installCmd: 'npm install -g opencode-ai@latest'
   },
   {
     id: 'gemini',
@@ -83,7 +95,10 @@ export const AGENT_REGISTRY = [
     skillsRelDir: '.gemini/skills',
     accent: 'accent',
     description: 'Google 开源 Gemini CLI Agent（stream-json + YOLO/沙箱模式）',
-    defaultEfforts: []
+    defaultEfforts: [],
+    npmPackage: '@google/gemini-cli',
+    selfUpdateCmd: null,
+    installCmd: 'npm install -g @google/gemini-cli@latest'
   },
   {
     id: 'shell',

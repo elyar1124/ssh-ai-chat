@@ -239,6 +239,13 @@ export async function testHost(hostConfig) {
     'for d in defs:',
     '    aid = d["id"]',
     '    p = shutil.which(d["binary"], path=env["PATH"]) or ""',
+    '    real_p = os.path.realpath(p) if p else ""',
+    '    method = ""',
+    '    if real_p:',
+    '        if "node_modules" in real_p: method = "npm"',
+    '        elif "/.bun/" in real_p or "/bun/" in real_p: method = "bun"',
+    '        elif "/homebrew/" in real_p or "/linuxbrew/" in real_p or "/Cellar/" in real_p: method = "brew"',
+    '        else: method = "binary"',
     '    ver = ""',
     '    if p:',
     '        try:',
@@ -251,8 +258,8 @@ export async function testHost(hostConfig) {
     '                    break',
     '        except Exception:',
     '            pass',
-    '    agents[aid] = {"installed": bool(p), "path": p, "version": ver}',
-    'agents["shell"] = {"installed": True, "path": shutil.which("bash") or "/bin/sh", "version": ""}',
+    '    agents[aid] = {"installed": bool(p), "path": p, "realPath": real_p, "installMethod": method, "version": ver}',
+    'agents["shell"] = {"installed": True, "path": shutil.which("bash") or "/bin/sh", "realPath": "", "installMethod": "system", "version": ""}',
     'print(json.dumps({"uname": " ".join([platform.system(), platform.release(), platform.machine()]), "home": os.path.expanduser("~"), "pwd": os.getcwd(), "agents": agents}, ensure_ascii=False))'
   ].join('\n');
 

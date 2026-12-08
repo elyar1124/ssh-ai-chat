@@ -2816,6 +2816,7 @@
     $('ssh-paste-input').value = '';
     $('host-test-result').classList.add('hidden');
     $('btn-delete-host').classList.toggle('hidden', !host || state.hosts.length <= 1);
+    $('btn-host-open-agents')?.classList.toggle('hidden', !host);
     hostModalDetectedAgents = host?.detectedAgents ? { ...host.detectedAgents } : null;
     hostModalSelectedAgents = new Set(host ? getHostEnabledAgents(host) : ['agy', 'codex', 'claude', 'shell']);
     renderHostAgentChecklist();
@@ -3110,7 +3111,360 @@
     const host = getSelectedHost();
     if (!host) return;
     $('model-modal').classList.add('hidden');
-    openHostModal(host);
+    openAgentsModal(host.id, false);
+  });
+
+  $('btn-host-open-agents')?.addEventListener('click', () => {
+    const hostId = $('host-id').value;
+    if (!hostId) return;
+    $('host-modal').classList.add('hidden');
+    openAgentsModal(hostId, false);
+  });
+
+  // ---- Agent Manager & Streaming Version Updater Modal ----
+  const agentsModalState = {
+    hostId: null,
+    status: null,
+    running: false,
+    runningAgentId: null
+  };
+
+  function appendAgentLog(text) {
+    const box = $('agent-update-log-box');
+    const pre = $('agent-update-log-pre');
+    if (!box || !pre) return;
+    box.classList.remove('hidden');
+    pre.textContent += text;
+    pre.scrollTop = pre.scrollHeight;
+  }
+
+  function setAgentLogHeader(title, stateCls = 'running') {
+    const box = $('agent-update-log-box');
+    const dot = $('agent-log-dot');
+    const titleEl = $('agent-log-title');
+    if (!box) return;
+    box.classList.remove('hidden');
+    if (dot) dot.className = `agent-log-dot ${stateCls}`;
+    if (titleEl) titleEl.textContent = title;
+  }
+
+  function renderAgentsModal() {
+    const status = agentsModalState.status;
+    if (!status) return;
+    const host = state.hosts.find((h) => h.id === agentsModalState.hostId) || getSelectedHost();
+    const enabledSet = new Set(getHostEnabledAgents(host));
+
+    $('agents-host-label').textContent = host ? host.name : '当前主机';
+
+    const installedCnt = status.summary?.installedAiCount || 0;
+    const updatableCnt = status.summary?.updatableCount || 0;
+    $('agents-hero-title').textContent = updatableCnt > 0
+      ? `已安装 ${installedCnt} 个 AI Agent · ${updatableCnt} 个有新版本`
+      : `已安装 ${installedCnt} 个 AI Agent · 均为最新`;
+    $('agents-hero-sub').textContent = status.uname
+      ? `${status.uname} · 自动识别安装方式并流式升级`
+      : '自动识别安装方式并支持实时流式升级';
+
+    const updateAllBtn = $('btn-update-all-agents');
+    const updateAllLabel = $('btn-update-all-label');
+    updateAllBtn.disabled = agentsModalState.running || updatableCnt === 0;
+    updateAllLabel.textContent = updatableCnt > 0 ? `一键更新全部 (${updatableCnt})` : '已是最新';
+
+    const listEl = $('agents-manager-list');
+    listEl.innerHTML = '';
+
+    for (const a of (status.agents || [])) {
+      const card = document.createElement('div');
+      card.className = 'agent-mgr-card';
+      const isEnabled = enabledSet.has(a.id);
+      const isThisRunning = agentsModalState.running && agentsModalState.runningAgentId === a.id;
+
+      const methodLabel = a.installMethod === 'npm'
+        ? 'npm'
+        : a.installMethod === 'bun'
+          ? 'bun'
+          : a.installMethod === 'brew'
+            ? 'brew'
+            : a.installMethod === 'binary'
+              ? '独立二进制'
+              : a.installMethod === 'system'
+                ? '系统内置'
+                : '';
+
+      let versionHtml = '';
+      if (!a.isAi) {
+        versionHtml = `<span class="agent-ver-badge latest">系统内置</span>`;
+      } else if (!a.installed) {
+        versionHtml = `<span class="agent-ver-badge missing">未安装</span>` +
+          (a.latestVersion ? `<span>最新 v${escapeHtml(a.latestVersion)}</span>` : '');
+      } else if (a.hasUpdate) {
+        versionHtml = `<span>v${escapeHtml(a.currentVersion)} → <strong>v${escapeHtml(a.latestVersion)}</strong></span>` +
+          `<span class="agent-ver-badge update">可更新</span>`;
+      } else if (a.isUpToDate) {
+        versionHtml = `<span>v${escapeHtml(a.currentVersion)}</span>` +
+          `<span class="agent-ver-badge latest">✓ 最新</span>`;
+      } else if (a.selfUpdateOnly) {
+        versionHtml = `<span>v${escapeHtml(a.currentVersion || '已安装')}</span>` +
+          `<span class="agent-ver-badge self">自带更新</span>`;
+      } else {
+        versionHtml = `<span>${escapeHtml(a.currentVersion ? `v${a.currentVersion}` : '已安装')}</span>` +
+          (a.checkError ? `<span class="quota-sub">(${escapeHtml(a.checkError)})</span>` : '');
+      }
+
+      if (a.busyCount > 0) {
+        versionHtml += `<span class="agent-ver-badge busy">对话运行中 (${a.busyCount})</span>`;
+      }
+
+      let actionBtnHtml = '';
+      if (a.isAi) {
+        if (a.installed && a.canUpdate) {
+          const btnCls = a.hasUpdate ? 'btn-primary sm' : 'btn-secondary sm';
+          const btnText = isThisRunning
+            ? '更新中...'
+            : a.hasUpdate
+              ? '更新'
+              : a.selfUpdateOnly
+                ? '检查并更新'
+                : '重装最新';
+          actionBtnHtml = `<button type="button" class="${btnCls}" data-agent-act="update" data-agent-id="${escapeHtml(a.id)}" ${agentsModalState.running ? 'disabled' : ''} title="${escapeHtml(a.updateCommand || '')}">${btnText}</button>`;
+        } else if (!a.installed && a.canInstall) {
+          const btnText = isThisRunning ? '安装中...' : '一键安装';
+          actionBtnHtml = `<button type="button" class="btn-secondary sm" data-agent-act="install" data-agent-id="${escapeHtml(a.id)}" ${agentsModalState.running ? 'disabled' : ''} title="${escapeHtml(a.installCommand || '')}">${btnText}</button>`;
+        } else if (!a.installed) {
+          actionBtnHtml = `<span class="quota-sub">需手动安装</span>`;
+        }
+      }
+
+      card.innerHTML = `
+        <div class="agent-mgr-top">
+          <div class="agent-mgr-ident">
+            <span style="display:inline-flex;color:${agentColorVar(a.id)}">${agentIconSvg(a.id)}</span>
+            <span class="agent-mgr-name">${escapeHtml(a.name)}</span>
+            ${methodLabel ? `<span class="agent-method-pill">${escapeHtml(methodLabel)}</span>` : ''}
+          </div>
+          <label class="agent-enable-switch" title="控制该 Agent 是否在当前主机的切换栏中显示">
+            <input type="checkbox" data-agent-enable="${escapeHtml(a.id)}" ${isEnabled ? 'checked' : ''} />
+            <span>接入</span>
+          </label>
+        </div>
+        <div class="agent-mgr-desc">${escapeHtml(a.description || '')}</div>
+        <div class="agent-mgr-bottom">
+          <div class="agent-ver-wrap">${versionHtml}</div>
+          ${actionBtnHtml}
+        </div>
+      `;
+
+      // Toggle host enabledAgents
+      const toggleCb = card.querySelector('[data-agent-enable]');
+      if (toggleCb) {
+        toggleCb.addEventListener('change', async () => {
+          const h = state.hosts.find((x) => x.id === agentsModalState.hostId);
+          if (!h) return;
+          const next = new Set(getHostEnabledAgents(h));
+          if (toggleCb.checked) {
+            next.add(a.id);
+          } else {
+            if (next.size <= 1) {
+              toggleCb.checked = true;
+              showToast('至少保留一个接入的 Agent');
+              return;
+            }
+            next.delete(a.id);
+          }
+          try {
+            const { host: updated } = await api(`/api/hosts/${encodeURIComponent(h.id)}`, {
+              method: 'PUT',
+              body: { enabledAgents: Array.from(next) }
+            });
+            const idx = state.hosts.findIndex((x) => x.id === updated.id);
+            if (idx !== -1) state.hosts[idx] = updated;
+            renderComposerMeta();
+            showToast(toggleCb.checked ? `已为当前主机启用 ${a.name}` : `已隐藏 ${a.name}`);
+          } catch (err) {
+            toggleCb.checked = !toggleCb.checked;
+            showToast(`保存失败：${err.message}`);
+          }
+        });
+      }
+
+      // Update / Install button
+      const actBtn = card.querySelector('[data-agent-act]');
+      if (actBtn) {
+        actBtn.addEventListener('click', () => {
+          runSingleAgentAction(agentsModalState.hostId, actBtn.dataset.agentId, actBtn.dataset.agentAct);
+        });
+      }
+
+      listEl.appendChild(card);
+    }
+  }
+
+  async function openAgentsModal(hostId = null, forceRefresh = false) {
+    const targetHostId = hostId || getSelectedHost()?.id;
+    if (!targetHostId) {
+      showToast('请先选择主机');
+      return;
+    }
+    agentsModalState.hostId = targetHostId;
+    const host = state.hosts.find((h) => h.id === targetHostId);
+    $('agents-modal').classList.remove('hidden');
+    $('agents-host-label').textContent = host ? host.name : '当前主机';
+    if (!agentsModalState.status || forceRefresh) {
+      $('agents-hero-title').textContent = '正在扫描主机 Agent 并检查最新版本...';
+      $('agents-manager-list').innerHTML = `<div class="empty-muted" style="padding:20px;text-align:center;">正在探测主机版本并查询 npm 最新版本...</div>`;
+    }
+    try {
+      const { status, host: updatedHost } = await api(
+        `/api/hosts/${encodeURIComponent(targetHostId)}/agents/status${forceRefresh ? '?refresh=1' : ''}`
+      );
+      if (updatedHost) {
+        const idx = state.hosts.findIndex((h) => h.id === updatedHost.id);
+        if (idx !== -1) state.hosts[idx] = updatedHost;
+      }
+      agentsModalState.status = status;
+      renderAgentsModal();
+    } catch (err) {
+      $('agents-manager-list').innerHTML = `<div style="padding:16px;color:var(--rose);">检查失败：${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  async function runSingleAgentAction(hostId, agentId, action = 'update', { force = false, clearLog = true } = {}) {
+    if (!hostId || agentsModalState.running) return false;
+    const pre = $('agent-update-log-pre');
+    if (clearLog && pre) pre.textContent = '';
+
+    agentsModalState.running = true;
+    agentsModalState.runningAgentId = agentId;
+    renderAgentsModal();
+
+    const label = agentLabelOf(agentId);
+    const actName = action === 'install' ? '安装' : '更新';
+    setAgentLogHeader(`正在${actName} ${label}...`, 'running');
+
+    try {
+      const res = await fetch(`/api/hosts/${encodeURIComponent(hostId)}/agents/action`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ agentId, action, force })
+      });
+
+      if (res.status === 409) {
+        const data = await res.json().catch(() => ({}));
+        agentsModalState.running = false;
+        agentsModalState.runningAgentId = null;
+        renderAgentsModal();
+        if (data.busyCount > 0 && confirm(`${data.error}\n\n确定仍要强制更新吗？`)) {
+          return runSingleAgentAction(hostId, agentId, action, { force: true, clearLog });
+        }
+        setAgentLogHeader(`${label} ${actName}已取消`, 'err');
+        appendAgentLog(`${data.error || '操作冲突'}\n`);
+        showToast(data.error || '当前有任务运行中');
+        return false;
+      }
+
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || `请求失败 (${res.status})`);
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+      let finalOk = false;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const parts = buf.split('\n\n');
+        buf = parts.pop() || '';
+        for (const chunk of parts) {
+          const line = chunk.trim();
+          if (!line.startsWith('data:')) continue;
+          let evt;
+          try {
+            evt = JSON.parse(line.slice(5).trim());
+          } catch {
+            continue;
+          }
+          if (evt.type === 'start') {
+            setAgentLogHeader(`$ ${evt.command}`, 'running');
+            appendAgentLog(`$ ${evt.command}\n`);
+          } else if (evt.type === 'log' && evt.chunk) {
+            appendAgentLog(evt.chunk);
+          } else if (evt.type === 'done') {
+            finalOk = Boolean(evt.ok);
+            if (evt.host) {
+              const idx = state.hosts.findIndex((h) => h.id === evt.host.id);
+              if (idx !== -1) state.hosts[idx] = evt.host;
+            }
+            if (evt.status) {
+              agentsModalState.status = evt.status;
+            }
+            // Invalidate cached host models so next picker fetches fresh models for newly updated/installed agent
+            delete state.hostModels[hostId];
+            if (finalOk) {
+              const updatedItem = evt.status?.agents?.find((x) => x.id === agentId);
+              const verHint = updatedItem?.currentVersion ? ` (v${updatedItem.currentVersion})` : '';
+              setAgentLogHeader(`✓ ${label} ${actName}完成${verHint}`, 'ok');
+              appendAgentLog(`\n✓ ${label} ${actName}成功${verHint}\n`);
+              showToast(`${label} ${actName}成功${verHint}`);
+            } else {
+              setAgentLogHeader(`✗ ${label} ${actName}失败`, 'err');
+              appendAgentLog(`\n✗ ${actName}失败：${evt.error || `退出码 ${evt.exitCode}`}\n`);
+              showToast(`${label} ${actName}失败：${evt.error || ''}`);
+            }
+          }
+        }
+      }
+
+      return finalOk;
+    } catch (err) {
+      setAgentLogHeader(`✗ ${label} ${actName}失败`, 'err');
+      appendAgentLog(`错误：${err.message}\n`);
+      showToast(`${label} ${actName}失败：${err.message}`);
+      return false;
+    } finally {
+      agentsModalState.running = false;
+      agentsModalState.runningAgentId = null;
+      renderAgentsModal();
+      renderComposerMeta();
+    }
+  }
+
+  $('btn-refresh-agents-status')?.addEventListener('click', () => {
+    openAgentsModal(agentsModalState.hostId, true);
+  });
+
+  $('btn-clear-agent-log')?.addEventListener('click', () => {
+    $('agent-update-log-box')?.classList.add('hidden');
+  });
+
+  $('btn-update-all-agents')?.addEventListener('click', async () => {
+    const status = agentsModalState.status;
+    if (!status || agentsModalState.running) return;
+    const targets = (status.agents || []).filter((a) => a.isAi && a.installed && a.hasUpdate);
+    if (targets.length === 0) return;
+
+    const pre = $('agent-update-log-pre');
+    if (pre) pre.textContent = '';
+
+    let okCount = 0;
+    for (const item of targets) {
+      if (item.busyCount > 0) {
+        appendAgentLog(`⚠ 跳过 ${item.name}（当前有 ${item.busyCount} 个对话运行中）\n\n`);
+        continue;
+      }
+      appendAgentLog(`=== 更新 ${item.name} (v${item.currentVersion} -> v${item.latestVersion}) ===\n`);
+      const ok = await runSingleAgentAction(agentsModalState.hostId, item.id, 'update', {
+        force: false,
+        clearLog: false
+      });
+      if (ok) okCount++;
+      appendAgentLog('\n');
+    }
+    showToast(`批量更新完成：成功 ${okCount} / ${targets.length}`);
   });
   $('btn-apply-custom-model').addEventListener('click', async () => {
     if (!state.activeConv) return;

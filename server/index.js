@@ -35,6 +35,10 @@ import {
   deleteHostSkill,
   installHostSkillFromGit
 } from './skills.js';
+import {
+  checkHostAgentStatus,
+  runAgentUpdateStream
+} from './agentUpdater.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.join(__dirname, '..');
@@ -276,6 +280,148 @@ app.post('/api/hosts/:id/probe-agents', async (req, res) => {
     res.json({ result, host: updatedHost });
   } catch (err) {
     res.status(400).json({ error: err.message || '探测 Agent 失败' });
+  }
+});
+
+// ---- Host Agent Version Check & Streaming Update/Install APIs ----
+const activeAgentUpdates = new Set(); // `${hostId}:${agentId}`
+
+function getBusyAgentCountsForHost(hostId) {
+  const counts = {};
+  for (const convId of activeRuns.keys()) {
+    const conv = store.getConversation(convId);
+    if (conv && conv.hostId === hostId && conv.agent) {
+      counts[conv.agent] = (counts[conv.agent] || 0) + 1;
+    }
+  }
+  return counts;
+}
+
+app.get('/api/hosts/:id/agents/status', async (req, res) => {
+  const host = store.getHost(req.params.id);
+  if (!host) return res.status(404).json({ error: '主机不存在' });
+  try {
+    const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+    const busyAgentCounts = getBusyAgentCountsForHost(host.id);
+    const status = await checkHostAgentStatus(host, { forceRefresh, busyAgentCounts });
+    const updatedHost = status.probeAgents
+      ? store.setHostDetectedAgents(host.id, status.probeAgents, { autoInitEnabled: true })
+      : store.sanitizeHost(host);
+    res.json({ status, host: updatedHost });
+  } catch (err) {
+    res.status(400).json({ error: err.message || '检查 Agent 状态失败' });
+  }
+});
+
+app.post('/api/hosts/:id/agents/action', async (req, res) => {
+  const host = store.getHost(req.params.id);
+  if (!host) return res.status(404).json({ error: '主机不存在' });
+
+  const body = req.body || {};
+  const agentId = String(body.agentId || '').trim().toLowerCase();
+  const action = body.action === 'install' ? 'install' : 'update';
+  const force = Boolean(body.force);
+
+  if (!isAiAgent(agentId)) {
+    return res.status(400).json({ error: '无效的 Agent 类型' });
+  }
+
+  const lockKey = `${host.id}:${agentId}`;
+  if (activeAgentUpdates.has(lockKey)) {
+    return res.status(409).json({ error: '该 Agent 正在更新/安装中，请稍候' });
+  }
+
+  const busyCounts = getBusyAgentCountsForHost(host.id);
+  if (action === 'update' && (busyCounts[agentId] || 0) > 0 && !force) {
+    return res.status(409).json({
+      error: `当前有 ${busyCounts[agentId]} 个对话正在运行此 Agent，请等待完成或停止后再更新`,
+      busyCount: busyCounts[agentId]
+    });
+  }
+
+  // Prepare SSE response
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  const sendEvent = (obj) => {
+    if (!res.writableEnded) {
+      res.write(`data: ${JSON.stringify(obj)}\n\n`);
+    }
+  };
+
+  activeAgentUpdates.add(lockKey);
+  let finished = false;
+  let streamHandle = null;
+  const keepalive = setInterval(() => {
+    if (!res.writableEnded) {
+      res.write(': ping\n\n');
+    }
+  }, 15000);
+
+  const cleanup = () => {
+    clearInterval(keepalive);
+    activeAgentUpdates.delete(lockKey);
+  };
+
+  // Use res 'close' (not req 'close', which fires immediately after POST body is consumed in Node 18+)
+  res.on('close', () => {
+    if (!finished && !res.writableEnded && streamHandle) {
+      try { streamHandle.abort(); } catch {}
+    }
+  });
+
+  try {
+    const detectedInfo = host.detectedAgents?.[agentId] || null;
+    const { handle, command } = runAgentUpdateStream(host, {
+      agentId,
+      action,
+      detectedInfo,
+      onLog(chunk, stream) {
+        sendEvent({ type: 'log', stream, chunk });
+      },
+      async onComplete(outcome) {
+        finished = true;
+        cleanup();
+        let nextStatus = null;
+        let updatedHost = store.sanitizeHost(host);
+        try {
+          const busyAfter = getBusyAgentCountsForHost(host.id);
+          nextStatus = await checkHostAgentStatus(host, { forceRefresh: false, busyAgentCounts: busyAfter });
+          if (nextStatus.probeAgents) {
+            updatedHost = store.setHostDetectedAgents(host.id, nextStatus.probeAgents, { autoInitEnabled: true });
+          }
+          // If install succeeded, automatically include the newly installed agent in host.enabledAgents
+          if (outcome.ok && action === 'install' && nextStatus.probeAgents?.[agentId]?.installed) {
+            const currEnabled = Array.isArray(updatedHost.enabledAgents) ? [...updatedHost.enabledAgents] : [];
+            if (!currEnabled.includes(agentId)) {
+              currEnabled.push(agentId);
+              updatedHost = store.updateHost(host.id, { enabledAgents: currEnabled }) || updatedHost;
+            }
+          }
+        } catch {}
+
+        sendEvent({
+          type: 'done',
+          ok: outcome.ok,
+          exitCode: outcome.exitCode,
+          error: outcome.error || '',
+          command,
+          status: nextStatus,
+          host: updatedHost
+        });
+        if (!res.writableEnded) res.end();
+      }
+    });
+    streamHandle = handle;
+    sendEvent({ type: 'start', agentId, action, command });
+  } catch (err) {
+    finished = true;
+    cleanup();
+    sendEvent({ type: 'done', ok: false, exitCode: 1, error: err.message || '执行失败' });
+    if (!res.writableEnded) res.end();
   }
 });
 

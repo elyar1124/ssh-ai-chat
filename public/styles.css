@@ -2506,6 +2506,194 @@ button { font-family: inherit; }
 .stat-tile-label { font-size: 11px; color: var(--text-tertiary); }
 .stat-tile-val { font-size: 15px; font-weight: 700; margin-top: 2px; font-family: var(--font-mono); }
 
+/* ---- Agent Manager & Version Updater Modal ---- */
+.agents-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 13px;
+  border-radius: 14px;
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border);
+}
+
+.agent-mgr-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 11px 12px;
+  border-radius: 13px;
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border);
+}
+
+.agent-mgr-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.agent-mgr-ident {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.agent-mgr-name {
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--text);
+}
+
+.agent-method-pill {
+  font-size: 10px;
+  font-family: var(--font-mono);
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bg-surface-3);
+  color: var(--text-tertiary);
+}
+
+.agent-enable-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.agent-enable-switch input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.agent-mgr-desc {
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+  line-height: 1.4;
+}
+
+.agent-mgr-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 7px;
+  border-top: 1px solid var(--border);
+}
+
+.agent-ver-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.agent-ver-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 650;
+}
+.agent-ver-badge.update {
+  background: var(--sky-soft);
+  color: var(--sky);
+}
+.agent-ver-badge.latest {
+  background: var(--emerald-soft);
+  color: var(--emerald);
+}
+.agent-ver-badge.self {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.agent-ver-badge.missing {
+  background: var(--bg-surface-3);
+  color: var(--text-tertiary);
+}
+.agent-ver-badge.busy {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.agent-log-box {
+  border-radius: 13px;
+  border: 1px solid var(--border-strong);
+  background: #0b0d12;
+  overflow: hidden;
+}
+
+.agent-log-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px;
+  background: rgba(255, 255, 255, 0.04);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 11.5px;
+  font-family: var(--font-mono);
+  color: #d4d4d8;
+}
+
+.agent-log-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-log-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--sky);
+  flex-shrink: 0;
+}
+.agent-log-dot.running {
+  animation: inbox-pulse 1.1s ease-in-out infinite;
+}
+.agent-log-dot.ok {
+  background: var(--emerald);
+  animation: none;
+}
+.agent-log-dot.err {
+  background: var(--rose);
+  animation: none;
+}
+
+.agent-log-pre {
+  margin: 0;
+  padding: 10px 11px;
+  max-height: 210px;
+  overflow-y: auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  color: #e4e4e7;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
 /* ---- Cross-Agent Skills Sync Modal ---- */
 .modal-sheet-wide {
   max-width: 540px;
