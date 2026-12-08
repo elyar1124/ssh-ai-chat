@@ -26,6 +26,14 @@ import {
   listRemoteSessions,
   fetchRemoteSessionDetail
 } from './sessionSync.js';
+import {
+  scanHostSkills,
+  syncHostSkills,
+  toggleHostSkill,
+  readHostSkillContent,
+  deleteHostSkill,
+  installHostSkillFromGit
+} from './skills.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.join(__dirname, '..');
@@ -306,6 +314,88 @@ app.get('/api/hosts/:id/projects/scan', async (req, res) => {
     res.json(parsed);
   } catch (err) {
     res.status(400).json({ error: err.message || '扫描项目目录失败' });
+  }
+});
+
+// ---- Cross-Agent Skills Sync & Management APIs ----
+app.get('/api/hosts/:id/skills', async (req, res) => {
+  const host = store.getHost(req.params.id);
+  if (!host) return res.status(404).json({ error: '主机不存在' });
+  try {
+    const data = await scanHostSkills(host);
+    res.json(data);
+  } catch (err) {
+    res.status(400).json({ error: err.message || '扫描 Skills 失败' });
+  }
+});
+
+app.post('/api/hosts/:id/skills/sync', async (req, res) => {
+  const host = store.getHost(req.params.id);
+  if (!host) return res.status(404).json({ error: '主机不存在' });
+  try {
+    const body = req.body || {};
+    const data = await syncHostSkills(host, {
+      skillName: body.skillName || null,
+      targets: body.targets || null,
+      includePlugins: body.includePlugins !== false
+    });
+    res.json(data);
+  } catch (err) {
+    res.status(400).json({ error: err.message || '同步 Skills 失败' });
+  }
+});
+
+app.post('/api/hosts/:id/skills/toggle', async (req, res) => {
+  const host = store.getHost(req.params.id);
+  if (!host) return res.status(404).json({ error: '主机不存在' });
+  try {
+    const body = req.body || {};
+    const data = await toggleHostSkill(host, {
+      skillName: body.skillName,
+      agent: body.agent,
+      enabled: Boolean(body.enabled)
+    });
+    res.json(data);
+  } catch (err) {
+    res.status(400).json({ error: err.message || '切换 Skill 同步状态失败' });
+  }
+});
+
+app.get('/api/hosts/:id/skills/content', async (req, res) => {
+  const host = store.getHost(req.params.id);
+  if (!host) return res.status(404).json({ error: '主机不存在' });
+  try {
+    const data = await readHostSkillContent(host, req.query.name);
+    res.json(data);
+  } catch (err) {
+    res.status(400).json({ error: err.message || '读取 SKILL.md 失败' });
+  }
+});
+
+app.post('/api/hosts/:id/skills/install', async (req, res) => {
+  const host = store.getHost(req.params.id);
+  if (!host) return res.status(404).json({ error: '主机不存在' });
+  try {
+    const body = req.body || {};
+    const data = await installHostSkillFromGit(host, {
+      source: body.source,
+      targets: body.targets || null,
+      overwrite: Boolean(body.overwrite)
+    });
+    res.json(data);
+  } catch (err) {
+    res.status(400).json({ error: err.message || '安装 Skill 失败' });
+  }
+});
+
+app.delete('/api/hosts/:id/skills/:name', async (req, res) => {
+  const host = store.getHost(req.params.id);
+  if (!host) return res.status(404).json({ error: '主机不存在' });
+  try {
+    const data = await deleteHostSkill(host, req.params.name);
+    res.json(data);
+  } catch (err) {
+    res.status(400).json({ error: err.message || '删除 Skill 失败' });
   }
 });
 

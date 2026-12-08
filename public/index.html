@@ -64,9 +64,14 @@
       <div class="sidebar-section">
         <div class="section-header">
           <span class="section-label">远程主机</span>
-          <button id="btn-add-host" class="ghost-icon-btn" title="添加 SSH 主机" aria-label="添加 SSH 主机">
-            <svg width="14" height="14" class="ic ic-sm" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-          </button>
+          <div class="section-actions">
+            <button id="btn-host-skills" class="ghost-icon-btn" title="跨 Agent Skills 同步管理" aria-label="Skills 同步管理">
+              <svg width="14" height="14" class="ic ic-sm" viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+            </button>
+            <button id="btn-add-host" class="ghost-icon-btn" title="添加 SSH 主机" aria-label="添加 SSH 主机">
+              <svg width="14" height="14" class="ic ic-sm" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            </button>
+          </div>
         </div>
         <div id="host-list" class="host-list"></div>
       </div>
@@ -98,6 +103,10 @@
 
       <!-- Sidebar Footer -->
       <div class="sidebar-footer">
+        <button id="btn-open-skills" class="sidebar-footer-btn" type="button">
+          <svg width="14" height="14" class="ic ic-sm" viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+          <span>Skills 同步</span>
+        </button>
         <a href="/desktop" class="sidebar-footer-btn">
           <svg width="14" height="14" class="ic ic-sm" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
           <span>远程桌面</span>
@@ -624,6 +633,92 @@
       </div>
       <div id="usage-body" class="modal-body">
         <div class="empty-muted">正在拉取远端用量数据...</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Cross-Agent Skills Sync & Manager -->
+  <div id="skills-modal" class="modal-overlay hidden">
+    <div class="modal-sheet modal-sheet-wide">
+      <div class="sheet-handle"></div>
+      <div class="modal-header">
+        <div class="modal-title-stack">
+          <h2>Skills 同步管理</h2>
+          <span id="skills-host-label" class="modal-header-sub">未选择主机</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:4px;">
+          <button type="button" id="btn-refresh-skills" class="ghost-icon-btn" title="重新扫描主机 Skills" aria-label="刷新 Skills">
+            <svg width="14" height="14" class="ic ic-sm" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+          </button>
+          <button class="ghost-icon-btn modal-close" data-close="skills-modal" aria-label="关闭">
+            <svg width="16" height="16" class="ic" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <!-- Hub & One-Tap Sync Banner -->
+        <div class="skills-hero">
+          <div class="skills-hero-top">
+            <div>
+              <div class="skills-hero-title">统一技能源 · 跨 Agent 软链接同步</div>
+              <div id="skills-hub-path" class="skills-hero-sub">~/.agents/skills</div>
+            </div>
+            <button type="button" id="btn-sync-all-skills" class="btn-primary sm">
+              <svg width="13" height="13" class="ic ic-sm" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+              <span id="btn-sync-all-label">一键全部同步</span>
+            </button>
+          </div>
+          <div class="skills-targets-row">
+            <span class="skills-targets-label">同步目标：</span>
+            <div id="skills-target-chips" class="skills-target-chips"></div>
+            <label class="skills-plugin-toggle" title="将 Antigravity 插件中的通用技能一并同步到 Codex / Claude">
+              <input id="skills-include-plugins" type="checkbox" checked />
+              <span>含插件技能</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Filter Chips -->
+        <div class="sync-filter-row" id="skills-filter-row">
+          <button type="button" class="filter-chip active" data-skills-filter="custom">可同步 <span id="skills-count-custom">0</span></button>
+          <button type="button" class="filter-chip" data-skills-filter="unsynced">未同步 <span id="skills-count-unsynced">0</span></button>
+          <button type="button" class="filter-chip" data-skills-filter="system">系统内置 <span id="skills-count-system">0</span></button>
+        </div>
+
+        <!-- Skill Cards -->
+        <div id="skills-list" class="skills-list">
+          <div class="empty-muted">正在扫描主机上的 Skills...</div>
+        </div>
+
+        <!-- Install Skill from GitHub -->
+        <div class="quick-parse-box skills-install-box">
+          <label for="skill-install-source">从 GitHub 安装新 Skill（写入公共库并自动同步到所选 Agent）</label>
+          <div class="quick-parse-row">
+            <input id="skill-install-source" type="text" placeholder="owner/repo 或 https://github.com/owner/repo/tree/main/skills/xxx" />
+            <button type="button" id="btn-install-skill" class="btn-primary sm">安装</button>
+          </div>
+          <div id="skill-install-status" class="skills-install-status hidden"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Skill SKILL.md Reader -->
+  <div id="skill-detail-modal" class="modal-overlay hidden">
+    <div class="modal-sheet modal-sheet-wide">
+      <div class="sheet-handle"></div>
+      <div class="modal-header">
+        <div class="modal-title-stack">
+          <h2 id="skill-detail-title">SKILL.md</h2>
+          <span id="skill-detail-path" class="modal-header-sub"></span>
+        </div>
+        <button class="ghost-icon-btn modal-close" data-close="skill-detail-modal" aria-label="关闭">
+          <svg width="16" height="16" class="ic" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div id="skill-detail-files" class="skill-detail-files"></div>
+        <pre id="skill-detail-content" class="skill-detail-pre">加载中...</pre>
       </div>
     </div>
   </div>

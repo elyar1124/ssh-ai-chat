@@ -3357,6 +3357,450 @@
     }
   });
 
+  // ---- Cross-Agent Skills Sync & Management Modal ----
+  const skillsState = {
+    data: null,
+    filter: 'custom', // 'custom' | 'unsynced' | 'system'
+    targets: (() => {
+      try {
+        const saved = JSON.parse(localStorage.getItem('ssh_ai_skill_targets') || 'null');
+        if (Array.isArray(saved) && saved.length > 0) return saved;
+      } catch {}
+      return null; // initialized from host installed agents on first scan
+    })(),
+    includePlugins: localStorage.getItem('ssh_ai_skill_include_plugins') !== '0',
+    busy: false
+  };
+
+  const SKILL_AGENT_SHORT = { agy: 'AGY', codex: 'Codex', claude: 'Claude' };
+
+  function getActiveSkillTargets() {
+    if (Array.isArray(skillsState.targets) && skillsState.targets.length > 0) {
+      return skillsState.targets;
+    }
+    const agents = skillsState.data?.agents || [];
+    const installed = agents.filter((a) => a.installed).map((a) => a.id);
+    return installed.length > 0 ? installed : ['agy', 'codex', 'claude'];
+  }
+
+  function isSkillUnsyncedForTargets(skill, targets) {
+    return targets.some((aid) => !skill.presence?.[aid]?.linked);
+  }
+
+  function renderSkillsModal() {
+    const data = skillsState.data;
+    if (!data) return;
+
+    const host = getSelectedHost();
+    $('skills-host-label').textContent = host ? host.name : '当前主机';
+    $('skills-hub-path').textContent = data.hubDir || '~/.agents/skills';
+
+    const includePluginsEl = $('skills-include-plugins');
+    if (includePluginsEl) includePluginsEl.checked = skillsState.includePlugins;
+
+    const targets = getActiveSkillTargets();
+    const targetsEl = $('skills-target-chips');
+    targetsEl.innerHTML = (data.agents || []).map((a) => {
+      const selected = targets.includes(a.id);
+      const title = a.installed
+        ? `${a.label}（已检测安装）· ${a.dir}`
+        : `${a.label}（未检测到 CLI，仍可预建软链）· ${a.dir}`;
+      return `
+        <button type="button" class="skill-target-chip ${selected ? 'selected' : ''}" data-skill-target="${a.id}" title="${escapeHtml(title)}">
+          <span class="skill-target-dot ${a.installed ? 'installed' : ''}"></span>
+          <span>${escapeHtml(a.label)}</span>
+        </button>
+      `;
+    }).join('');
+
+    targetsEl.querySelectorAll('[data-skill-target]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.skillTarget;
+        const curr = new Set(getActiveSkillTargets());
+        if (curr.has(id)) {
+          if (curr.size === 1) {
+            showToast('至少保留一个同步目标 Agent');
+            return;
+          }
+          curr.delete(id);
+        } else {
+          curr.add(id);
+        }
+        skillsState.targets = Array.from(curr);
+        localStorage.setItem('ssh_ai_skill_targets', JSON.stringify(skillsState.targets));
+        renderSkillsModal();
+      });
+    });
+
+    const customSkills = data.skills || [];
+    const systemSkills = data.systemSkills || [];
+    const syncPool = customSkills.filter((s) => skillsState.includePlugins || s.sourceKind !== 'plugin');
+    const unsyncedPool = syncPool.filter((s) => isSkillUnsyncedForTargets(s, targets));
+
+    $('skills-count-custom').textContent = String(customSkills.length);
+    $('skills-count-unsynced').textContent = String(unsyncedPool.length);
+    $('skills-count-system').textContent = String(systemSkills.length);
+
+    const syncAllBtn = $('btn-sync-all-skills');
+    const syncAllLabel = $('btn-sync-all-label');
+    syncAllBtn.disabled = skillsState.busy || syncPool.length === 0;
+    if (unsyncedPool.length > 0) {
+      syncAllLabel.textContent = `一键同步 (${unsyncedPool.length})`;
+    } else if (syncPool.length > 0) {
+      syncAllLabel.textContent = '已全部同步';
+    } else {
+      syncAllLabel.textContent = '一键全部同步';
+    }
+
+    document.querySelectorAll('[data-skills-filter]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.skillsFilter === skillsState.filter);
+    });
+
+    const listEl = $('skills-list');
+    let items = [];
+    if (skillsState.filter === 'system') {
+      items = systemSkills;
+    } else if (skillsState.filter === 'unsynced') {
+      items = unsyncedPool;
+    } else {
+      items = customSkills;
+    }
+
+    if (items.length === 0) {
+      const emptyMsg = skillsState.filter === 'unsynced'
+        ? '所选目标 Agent 的 Skill 已全部同步完成'
+        : skillsState.filter === 'system'
+          ? '未检测到系统内置 Skills'
+          : '暂未发现自定义 Skill，可在下方输入 GitHub 仓库一键安装';
+      listEl.innerHTML = `<div class="empty-muted" style="padding:20px 12px;text-align:center;">${emptyMsg}</div>`;
+      return;
+    }
+
+    listEl.innerHTML = '';
+    for (const s of items) {
+      const card = document.createElement('div');
+      card.className = 'skill-card';
+
+      const sourceBadgeCls = s.sourceKind === 'hub'
+        ? 'hub'
+        : s.sourceKind === 'workspace'
+          ? 'workspace'
+          : s.sourceKind === 'plugin'
+            ? 'plugin'
+            : s.isSystem
+              ? 'system'
+              : '';
+
+      const canDelete = !s.isSystem && s.sourceKind !== 'plugin' && s.sourceKind !== 'workspace';
+      const missingTargets = !s.isSystem ? targets.filter((aid) => !s.presence?.[aid]?.linked) : [];
+
+      const agentPillsHtml = (data.agents || []).map((a) => {
+        const p = s.presence?.[a.id] || {};
+        const linked = Boolean(p.linked);
+        const broken = Boolean(p.broken);
+        const isReadOnlyPill = s.isSystem || (p.mode === 'plugin' && a.id === 'agy');
+        const modeTag = p.mode === 'plugin'
+          ? '插件'
+          : p.mode === 'system'
+            ? '内置'
+            : p.mode === 'dir'
+              ? '实体'
+              : broken
+                ? '断链'
+                : '';
+        const pillTitle = s.isSystem
+          ? `${a.label} 系统内置 Skill（只读）`
+          : p.mode === 'plugin'
+            ? '由 Antigravity 插件自动加载'
+            : linked
+              ? `点击取消 ${a.label} 的软链接`
+              : `点击软链接同步到 ${a.label}`;
+        return `
+          <button
+            type="button"
+            class="skill-agent-pill ${linked ? `linked ${a.id}` : ''} ${broken ? 'broken' : ''}"
+            data-toggle-skill="${escapeHtml(s.name)}"
+            data-toggle-agent="${a.id}"
+            data-toggle-next="${linked ? '0' : '1'}"
+            title="${escapeHtml(pillTitle)}"
+            ${isReadOnlyPill ? 'disabled' : ''}
+          >
+            <span>${linked ? '✓' : broken ? '!' : '+'}</span>
+            <span>${SKILL_AGENT_SHORT[a.id] || a.label}</span>
+            ${modeTag ? `<span class="skill-pill-tag">${modeTag}</span>` : ''}
+          </button>
+        `;
+      }).join('');
+
+      card.innerHTML = `
+        <div class="skill-card-head">
+          <div class="skill-card-title-wrap">
+            <span class="skill-card-name">${escapeHtml(s.name)}</span>
+            <span class="skill-source-badge ${sourceBadgeCls}">${escapeHtml(s.sourceLabel || '自定义')}</span>
+          </div>
+          <div class="skill-card-actions">
+            <button type="button" class="ghost-icon-btn" data-view-skill="${escapeHtml(s.name)}" title="查看 SKILL.md">
+              ${SVG.eye}
+            </button>
+            ${canDelete ? `<button type="button" class="ghost-icon-btn" data-delete-skill="${escapeHtml(s.name)}" title="删除该 Skill">${SVG.trash}</button>` : ''}
+          </div>
+        </div>
+        ${s.description ? `<div class="skill-card-desc">${escapeHtml(s.description)}</div>` : ''}
+        <div class="skill-sync-row">
+          <div class="skill-agent-pills">${agentPillsHtml}</div>
+          ${!s.isSystem ? (
+            missingTargets.length > 0
+              ? `<button type="button" class="skill-sync-one-btn" data-sync-one="${escapeHtml(s.name)}">同步</button>`
+              : `<span class="skill-synced-label">✓ 已同步</span>`
+          ) : `<span class="quota-sub">只读</span>`}
+        </div>
+      `;
+
+      // Per-agent toggle
+      card.querySelectorAll('[data-toggle-skill]').forEach((btn) => {
+        if (btn.disabled) return;
+        btn.addEventListener('click', async () => {
+          const host = getSelectedHost();
+          if (!host || skillsState.busy) return;
+          const skillName = btn.dataset.toggleSkill;
+          const agent = btn.dataset.toggleAgent;
+          const enabled = btn.dataset.toggleNext === '1';
+          skillsState.busy = true;
+          btn.disabled = true;
+          try {
+            const nextData = await api(`/api/hosts/${encodeURIComponent(host.id)}/skills/toggle`, {
+              method: 'POST',
+              body: { skillName, agent, enabled }
+            });
+            skillsState.data = nextData;
+            showToast(enabled ? `已将 ${skillName} 同步到 ${SKILL_AGENT_SHORT[agent] || agent}` : `已取消 ${SKILL_AGENT_SHORT[agent] || agent} 的 ${skillName}`);
+          } catch (err) {
+            showToast(`操作失败：${err.message}`);
+          } finally {
+            skillsState.busy = false;
+            renderSkillsModal();
+          }
+        });
+      });
+
+      // Sync single skill to selected targets
+      const syncOneBtn = card.querySelector('[data-sync-one]');
+      if (syncOneBtn) {
+        syncOneBtn.addEventListener('click', async () => {
+          const host = getSelectedHost();
+          if (!host || skillsState.busy) return;
+          const skillName = syncOneBtn.dataset.syncOne;
+          skillsState.busy = true;
+          syncOneBtn.disabled = true;
+          syncOneBtn.textContent = '同步中...';
+          try {
+            const nextData = await api(`/api/hosts/${encodeURIComponent(host.id)}/skills/sync`, {
+              method: 'POST',
+              body: { skillName, targets: getActiveSkillTargets(), includePlugins: true }
+            });
+            skillsState.data = nextData;
+            const c = nextData.changes || {};
+            showToast(`${skillName} 已同步（新增 ${c.linked || 0} 条软链接）`);
+          } catch (err) {
+            showToast(`同步失败：${err.message}`);
+          } finally {
+            skillsState.busy = false;
+            renderSkillsModal();
+          }
+        });
+      }
+
+      // View SKILL.md detail
+      const viewBtn = card.querySelector('[data-view-skill]');
+      if (viewBtn) {
+        viewBtn.addEventListener('click', () => openSkillDetailModal(viewBtn.dataset.viewSkill));
+      }
+
+      // Delete custom skill
+      const delBtn = card.querySelector('[data-delete-skill]');
+      if (delBtn) {
+        delBtn.addEventListener('click', async () => {
+          const host = getSelectedHost();
+          if (!host || skillsState.busy) return;
+          const skillName = delBtn.dataset.deleteSkill;
+          if (!confirm(`确定删除 Skill「${skillName}」及其在各 Agent 的软链接？`)) return;
+          skillsState.busy = true;
+          try {
+            const nextData = await api(
+              `/api/hosts/${encodeURIComponent(host.id)}/skills/${encodeURIComponent(skillName)}`,
+              { method: 'DELETE' }
+            );
+            skillsState.data = nextData;
+            showToast(`已删除 Skill：${skillName}`);
+          } catch (err) {
+            showToast(`删除失败：${err.message}`);
+          } finally {
+            skillsState.busy = false;
+            renderSkillsModal();
+          }
+        });
+      }
+
+      listEl.appendChild(card);
+    }
+  }
+
+  async function openSkillDetailModal(skillName) {
+    const host = getSelectedHost();
+    if (!host) return;
+    $('skill-detail-title').textContent = skillName;
+    $('skill-detail-path').textContent = '正在读取 SKILL.md...';
+    $('skill-detail-files').innerHTML = '';
+    $('skill-detail-content').textContent = '加载中...';
+    $('skill-detail-modal').classList.remove('hidden');
+    try {
+      const info = await api(
+        `/api/hosts/${encodeURIComponent(host.id)}/skills/content?name=${encodeURIComponent(skillName)}`
+      );
+      $('skill-detail-title').textContent = info.title || info.name || skillName;
+      $('skill-detail-path').textContent = info.path || '';
+      $('skill-detail-files').innerHTML = (info.files || [])
+        .map((f) => `<span class="skill-file-chip">${escapeHtml(f)}</span>`)
+        .join('');
+      $('skill-detail-content').textContent = info.content || '(SKILL.md 为空)';
+    } catch (err) {
+      $('skill-detail-content').textContent = `读取失败：${err.message}`;
+    }
+  }
+
+  async function openSkillsModal() {
+    const host = getSelectedHost();
+    if (!host) {
+      showToast('请先选择主机');
+      return;
+    }
+    $('skills-modal').classList.remove('hidden');
+    $('skills-host-label').textContent = host.name;
+    $('skills-list').innerHTML = `<div class="empty-muted" style="padding:24px;text-align:center;">正在扫描主机上的 Antigravity / Codex / Claude Skills...</div>`;
+    const statusEl = $('skill-install-status');
+    if (statusEl) statusEl.classList.add('hidden');
+    try {
+      const data = await api(`/api/hosts/${encodeURIComponent(host.id)}/skills`);
+      skillsState.data = data;
+      renderSkillsModal();
+    } catch (err) {
+      $('skills-list').innerHTML = `<div style="padding:16px;color:var(--rose);">扫描失败：${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  $('btn-open-skills')?.addEventListener('click', () => {
+    closeDrawer();
+    openSkillsModal();
+  });
+  $('btn-host-skills')?.addEventListener('click', () => {
+    closeDrawer();
+    openSkillsModal();
+  });
+  $('btn-refresh-skills')?.addEventListener('click', openSkillsModal);
+
+  $('skills-include-plugins')?.addEventListener('change', (e) => {
+    skillsState.includePlugins = Boolean(e.target.checked);
+    localStorage.setItem('ssh_ai_skill_include_plugins', skillsState.includePlugins ? '1' : '0');
+    renderSkillsModal();
+  });
+
+  document.querySelectorAll('[data-skills-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      skillsState.filter = btn.dataset.skillsFilter;
+      renderSkillsModal();
+    });
+  });
+
+  $('btn-sync-all-skills')?.addEventListener('click', async () => {
+    const host = getSelectedHost();
+    if (!host || skillsState.busy) return;
+    skillsState.busy = true;
+    const btn = $('btn-sync-all-skills');
+    const lbl = $('btn-sync-all-label');
+    btn.disabled = true;
+    lbl.textContent = '同步中...';
+    try {
+      const nextData = await api(`/api/hosts/${encodeURIComponent(host.id)}/skills/sync`, {
+        method: 'POST',
+        body: {
+          targets: getActiveSkillTargets(),
+          includePlugins: skillsState.includePlugins
+        }
+      });
+      skillsState.data = nextData;
+      const c = nextData.changes || {};
+      const parts = [];
+      if (c.promoted) parts.push(`迁移 ${c.promoted} 个至公共库`);
+      if (c.linked) parts.push(`新增 ${c.linked} 条软链接`);
+      if (c.skipped) parts.push(`跳过 ${c.skipped} 项`);
+      showToast(parts.length ? `同步完成：${parts.join('，')}` : '所有所选目标 Agent 均已是最新同步状态');
+    } catch (err) {
+      showToast(`同步失败：${err.message}`);
+    } finally {
+      skillsState.busy = false;
+      renderSkillsModal();
+    }
+  });
+
+  async function handleInstallSkill() {
+    const host = getSelectedHost();
+    if (!host || skillsState.busy) return;
+    const input = $('skill-install-source');
+    const statusEl = $('skill-install-status');
+    const btn = $('btn-install-skill');
+    const source = (input.value || '').trim();
+    if (!source) {
+      showToast('请输入 GitHub 仓库（如 owner/repo）');
+      return;
+    }
+    skillsState.busy = true;
+    btn.disabled = true;
+    btn.textContent = '安装中...';
+    statusEl.className = 'skills-install-status';
+    statusEl.textContent = '正在通过 git 克隆并扫描 SKILL.md...';
+    statusEl.classList.remove('hidden');
+    try {
+      const nextData = await api(`/api/hosts/${encodeURIComponent(host.id)}/skills/install`, {
+        method: 'POST',
+        body: {
+          source,
+          targets: getActiveSkillTargets()
+        }
+      });
+      skillsState.data = nextData;
+      const ir = nextData.installResult || {};
+      const installed = ir.installed || [];
+      const skipped = ir.skipped || [];
+      input.value = '';
+      if (installed.length > 0) {
+        statusEl.className = 'skills-install-status ok';
+        statusEl.textContent = `已安装并同步：${installed.join(', ')}${skipped.length ? `（已存在跳过：${skipped.join(', ')}）` : ''}`;
+        showToast(`已安装 ${installed.length} 个 Skill 并同步`);
+      } else if (skipped.length > 0) {
+        statusEl.className = 'skills-install-status ok';
+        statusEl.textContent = `本地已存在（已补齐软链接）：${skipped.join(', ')}`;
+        showToast('Skill 已存在，已补齐目标软链接');
+      }
+    } catch (err) {
+      statusEl.className = 'skills-install-status err';
+      statusEl.textContent = `安装失败：${err.message}`;
+      showToast(`安装失败：${err.message}`);
+    } finally {
+      skillsState.busy = false;
+      btn.disabled = false;
+      btn.textContent = '安装';
+      renderSkillsModal();
+    }
+  }
+
+  $('btn-install-skill')?.addEventListener('click', handleInstallSkill);
+  $('skill-install-source')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleInstallSkill();
+    }
+  });
+
   // ---- Permission Mode Picker Modal ----
   function renderPermPicker() {
     const conv = state.activeConv;
