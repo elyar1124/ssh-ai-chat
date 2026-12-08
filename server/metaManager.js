@@ -106,7 +106,7 @@ export async function fetchHostModels(hostConfig, { forceRefresh = false } = {})
   ].join('\n');
 
   const b64Py = Buffer.from(pyCode, 'utf8').toString('base64');
-  const cmd = `python3 -c "$(printf '%s' '${b64Py}' | base64 -d)" 2>/dev/null`;
+  const cmd = `python3 -c "import base64; exec(base64.b64decode('${b64Py}'))" 2>/dev/null`;
   const res = await execOnce(hostConfig, cmd, 22000);
 
   let data = {
@@ -243,7 +243,7 @@ export async function fetchRemoteUsage(hostConfig, remoteSessionId = '') {
   ].join('\n');
 
   const b64Py = Buffer.from(pyCode, 'utf8').toString('base64');
-  const cmd = `python3 -c "$(printf '%s' '${b64Py}' | base64 -d)" '${b64Session}' 2>/dev/null || echo '{"codex":null,"agy":null}'`;
+  const cmd = `python3 -c "import base64; exec(base64.b64decode('${b64Py}'))" '${b64Session}' 2>/dev/null || echo '{"codex":null,"agy":null}'`;
 
   try {
     const res = await execOnce(hostConfig, cmd, 12000);

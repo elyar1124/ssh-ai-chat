@@ -447,7 +447,7 @@ export async function detectOutputFiles(hostConfig, cwd, candidatePaths = [], tu
   ].join('\n');
 
   const b64Py = Buffer.from(pyCode, 'utf8').toString('base64');
-  const cmd = `python3 -c "$(printf '%s' '${b64Py}' | base64 -d)" '${b64Payload}' 2>/dev/null || echo '[]'`;
+  const cmd = `python3 -c "import base64; exec(base64.b64decode('${b64Py}'))" '${b64Payload}' 2>/dev/null || echo '[]'`;
 
   try {
     const res = await execOnce(hostConfig, cmd, 8000);

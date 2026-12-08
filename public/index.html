@@ -607,10 +607,13 @@
         </div>
       </div>
       <div class="modal-body">
+        <div class="form-row" style="margin-bottom:2px;">
+          <input id="sync-search-input" type="search" placeholder="搜索会话标题、目录或模型..." />
+        </div>
         <div class="sync-filter-row">
-          <button type="button" class="filter-chip active" data-sync-filter="all">全部</button>
-          <button type="button" class="filter-chip" data-sync-filter="codex">Codex</button>
-          <button type="button" class="filter-chip" data-sync-filter="agy">Antigravity</button>
+          <button type="button" class="filter-chip active" data-sync-filter="all">全部 <span id="sync-cnt-all">0</span></button>
+          <button type="button" class="filter-chip" data-sync-filter="codex">Codex <span id="sync-cnt-codex">0</span></button>
+          <button type="button" class="filter-chip" data-sync-filter="agy">Antigravity <span id="sync-cnt-agy">0</span></button>
         </div>
         <div id="sync-session-list" class="sync-session-list"></div>
       </div>

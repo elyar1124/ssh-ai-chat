@@ -3761,15 +3761,31 @@
   // ---- Remote Computer CLI Session Sync ----
   let cachedRemoteSessions = [];
   let syncFilter = 'all';
+  let syncQuery = '';
 
   function renderRemoteSessionList() {
     const listEl = $('sync-session-list');
-    const filtered = cachedRemoteSessions.filter(
-      (s) => syncFilter === 'all' || s.agent === syncFilter
-    );
+    const allCount = cachedRemoteSessions.length;
+    const codexCount = cachedRemoteSessions.filter((s) => s.agent === 'codex').length;
+    const agyCount = cachedRemoteSessions.filter((s) => s.agent === 'agy').length;
+    if ($('sync-cnt-all')) $('sync-cnt-all').textContent = String(allCount);
+    if ($('sync-cnt-codex')) $('sync-cnt-codex').textContent = String(codexCount);
+    if ($('sync-cnt-agy')) $('sync-cnt-agy').textContent = String(agyCount);
+
+    const q = syncQuery.trim().toLowerCase();
+    const filtered = cachedRemoteSessions.filter((s) => {
+      if (syncFilter !== 'all' && s.agent !== syncFilter) return false;
+      if (!q) return true;
+      return (
+        String(s.title || '').toLowerCase().includes(q) ||
+        String(s.cwd || '').toLowerCase().includes(q) ||
+        String(s.model || '').toLowerCase().includes(q) ||
+        String(s.sourceLabel || '').toLowerCase().includes(q)
+      );
+    });
 
     if (filtered.length === 0) {
-      listEl.innerHTML = `<div style="padding:24px;text-align:center;color:var(--text-muted);">未检测到可同步的电脑端会话</div>`;
+      listEl.innerHTML = `<div style="padding:24px;text-align:center;color:var(--text-muted);">未检测到匹配的电脑端会话</div>`;
       return;
     }
 
@@ -3781,16 +3797,18 @@
         ? new Date(s.updatedAt).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
         : '';
       const badgeCls = s.agent === 'agy' ? 'agy' : 'codex';
-      const badgeLabel = s.agent === 'agy' ? 'AGY' : 'Codex';
-      const actionText = s.importedConvId ? '更新同步' : '同步继续';
+      const badgeLabel = s.sourceLabel || (s.agent === 'agy' ? 'AGY' : 'Codex');
+      const actionText = s.importedConvId ? '更新同步' : (s.resumableNative === false ? '导入接力' : '同步继续');
+      const shortCwd = s.cwd && s.cwd !== '~' ? s.cwd.split('/').filter(Boolean).slice(-1)[0] : '';
 
       card.innerHTML = `
         <div class="sync-card-main">
           <div class="sync-card-title">${escapeHtml(s.title)}</div>
           <div class="sync-card-meta">
-            <span class="agent-badge ${badgeCls}">${badgeLabel}</span>
-            <span>${timeStr}</span>
-            <span>${s.messageCount} 条消息</span>
+            <span class="agent-badge ${badgeCls}">${escapeHtml(badgeLabel)}</span>
+            ${timeStr ? `<span>${timeStr}</span>` : ''}
+            ${s.messageCount ? `<span>${s.messageCount} 条/步</span>` : ''}
+            ${shortCwd ? `<span>${escapeHtml(shortCwd)}</span>` : ''}
             ${s.model ? `<span>${escapeHtml(s.model)}</span>` : ''}
           </div>
         </div>
@@ -3804,19 +3822,27 @@
         btn.disabled = true;
         btn.textContent = '同步中...';
         try {
-          const { conversation } = await api(
+          const { conversation, host: updatedHost } = await api(
             `/api/hosts/${encodeURIComponent(host.id)}/remote-sessions/import`,
             {
               method: 'POST',
-              body: { agent: s.agent, sessionId: s.sessionId }
+              body: { agent: s.agent, sessionId: s.sessionId, storageRoot: s.storageRoot || '', cwd: s.cwd || '' }
             }
           );
+          if (updatedHost) {
+            const idx = state.hosts.findIndex((h) => h.id === updatedHost.id);
+            if (idx !== -1) state.hosts[idx] = updatedHost;
+          }
           $('sync-modal').classList.add('hidden');
           closeDrawer();
           await refreshConversations();
           await selectConversation(conversation.id);
           switchTab('chat');
-          showToast(`已同步会话（共 ${conversation.messages.length} 条记录），可直接继续对话`);
+          showToast(
+            s.resumableNative === false
+              ? `已导入桌面版会话（${conversation.messages.length} 条），下条消息将自动接力上下文`
+              : `已同步会话（共 ${conversation.messages.length} 条记录），可直接继续对话`
+          );
         } catch (err) {
           btn.disabled = false;
           btn.textContent = actionText;
@@ -3827,6 +3853,11 @@
       listEl.appendChild(card);
     }
   }
+
+  $('sync-search-input')?.addEventListener('input', (e) => {
+    syncQuery = e.target.value || '';
+    renderRemoteSessionList();
+  });
 
   async function openSyncModal() {
     const host = getSelectedHost();

@@ -696,14 +696,19 @@ app.get('/api/hosts/:id/remote-sessions', async (req, res) => {
 app.post('/api/hosts/:id/remote-sessions/import', async (req, res) => {
   const host = store.getHost(req.params.id);
   if (!host) return res.status(404).json({ error: '主机不存在' });
-  const { agent, sessionId } = req.body || {};
+  const { agent, sessionId, storageRoot, cwd } = req.body || {};
   if (!['codex', 'agy'].includes(agent) || !sessionId) {
     return res.status(400).json({ error: '缺少 agent 或 sessionId 参数' });
   }
   try {
-    const detail = await fetchRemoteSessionDetail(host, agent, String(sessionId));
+    const detail = await fetchRemoteSessionDetail(host, agent, String(sessionId), String(storageRoot || ''), String(cwd || ''));
     const conversation = store.upsertSyncedConversation(host.id, detail);
-    res.json({ conversation });
+    // Automatically pin non-home workspace directory into host.projects so synced session lands in its own project folder
+    let updatedHost = store.sanitizeHost(host);
+    if (conversation?.cwd && conversation.cwd !== '~' && conversation.cwd !== (host.defaultCwd || '~')) {
+      updatedHost = store.addHostProject(host.id, conversation.cwd) || updatedHost;
+    }
+    res.json({ conversation, host: updatedHost });
   } catch (err) {
     res.status(400).json({ error: err.message || '同步会话失败' });
   }
@@ -826,7 +831,7 @@ app.post('/api/hosts/:id/desktop/type', async (req, res) => {
     const b64 = Buffer.from(text, 'utf8').toString('base64');
     const cmds = [`export DISPLAY='${display}'`];
     if (text) {
-      cmds.push(`TXT=$(printf '%s' '${b64}' | base64 -d)`);
+      cmds.push(`TXT=$(printf '%s' '${b64}' | (base64 -d 2>/dev/null || base64 -D))`);
       cmds.push('xdotool type --clearmodifiers --delay 8 -- "$TXT"');
     }
     if (pressEnter) {

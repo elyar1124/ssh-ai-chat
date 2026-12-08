@@ -621,8 +621,12 @@ class Store {
   }
 
   upsertSyncedConversation(hostId, detail) {
+    const isNative = detail.resumableNative !== false;
     let conv = this.state.conversations.find(
-      (c) => c.hostId === hostId && c.agent === detail.agent && c.remoteSessionId === detail.sessionId
+      (c) =>
+        c.hostId === hostId &&
+        c.agent === detail.agent &&
+        (c.remoteSessionId === detail.sessionId || c.syncedSourceId === detail.sessionId)
     );
     const now = Date.now();
     const mappedMsgs = (detail.messages || []).map((m, idx) => ({
@@ -647,14 +651,18 @@ class Store {
       conv.cwd = detail.cwd || conv.cwd;
       if (detail.model) conv.options = { ...(conv.options || {}), model: detail.model };
       if (detail.effort) conv.options = { ...(conv.options || {}), effort: detail.effort };
-      // Preserve any locally attached/detected files on matching messages where possible
       if (mappedMsgs.length >= conv.messages.length || mappedMsgs.length > 0) {
         conv.messages = mappedMsgs;
       }
-      conv.agentSessions[detail.agent] = {
-        sessionId: detail.sessionId,
-        lastSyncedIndex: conv.messages.length
-      };
+      if (isNative) {
+        conv.remoteSessionId = detail.sessionId;
+        conv.agentSessions[detail.agent] = {
+          sessionId: detail.sessionId,
+          lastSyncedIndex: conv.messages.length
+        };
+      } else {
+        conv.syncedSourceId = detail.sessionId;
+      }
       conv.agentOptions[detail.agent] = {
         model: conv.options?.model || '',
         effort: conv.options?.effort || ''
@@ -673,13 +681,16 @@ class Store {
       title: detail.title || `${detail.agent === 'agy' ? 'AGY' : 'Codex'} 会话`,
       agent: detail.agent,
       cwd: detail.cwd || '~',
-      remoteSessionId: detail.sessionId,
-      agentSessions: {
-        [detail.agent]: {
-          sessionId: detail.sessionId,
-          lastSyncedIndex: mappedMsgs.length
-        }
-      },
+      remoteSessionId: isNative ? detail.sessionId : null,
+      syncedSourceId: detail.sessionId,
+      agentSessions: isNative
+        ? {
+            [detail.agent]: {
+              sessionId: detail.sessionId,
+              lastSyncedIndex: mappedMsgs.length
+            }
+          }
+        : {},
       agentOptions: {
         [detail.agent]: {
           model: detail.model || '',
