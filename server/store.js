@@ -97,6 +97,9 @@ class Store {
       hasPrivateKey: Boolean(h.privateKey),
       privateKeyPath: h.privateKeyPath || '',
       defaultCwd: h.defaultCwd || '~',
+      projects: Array.isArray(h.projects) ? h.projects : [],
+      projectOrder: Array.isArray(h.projectOrder) ? h.projectOrder : [],
+      convOrder: Array.isArray(h.convOrder) ? h.convOrder : [],
       createdAt: h.createdAt
     };
   }
@@ -116,6 +119,7 @@ class Store {
       privateKeyPath: String(input.privateKeyPath || '').trim(),
       passphrase: String(input.passphrase || ''),
       defaultCwd: String(input.defaultCwd || '~').trim() || '~',
+      projects: Array.isArray(input.projects) ? input.projects : [],
       createdAt: Date.now()
     };
     this.state.hosts.push(host);
@@ -140,6 +144,54 @@ class Store {
     if (patch.privateKeyPath !== undefined) existing.privateKeyPath = String(patch.privateKeyPath).trim();
     if (patch.passphrase) existing.passphrase = String(patch.passphrase);
     if (patch.defaultCwd !== undefined) existing.defaultCwd = String(patch.defaultCwd).trim() || '~';
+
+    this._save();
+    return this.sanitizeHost(existing);
+  }
+
+  addHostProject(hostId, projectPath) {
+    const existing = this.getHost(hostId);
+    if (!existing) return null;
+    const cleaned = String(projectPath || '').trim().replace(/\/+$/, '') || '/';
+    if (!Array.isArray(existing.projects)) existing.projects = [];
+    if (!existing.projects.includes(cleaned)) {
+      existing.projects.unshift(cleaned);
+      this._save();
+    }
+    return this.sanitizeHost(existing);
+  }
+
+  removeHostProject(hostId, projectPath) {
+    const existing = this.getHost(hostId);
+    if (!existing) return null;
+    const cleaned = String(projectPath || '').trim().replace(/\/+$/, '') || '/';
+    if (!Array.isArray(existing.projects)) existing.projects = [];
+    existing.projects = existing.projects.filter((p) => p !== cleaned);
+    if (Array.isArray(existing.projectOrder)) {
+      existing.projectOrder = existing.projectOrder.filter((p) => p !== cleaned);
+    }
+    this._save();
+    return this.sanitizeHost(existing);
+  }
+
+  updateHostOrder(hostId, { convOrder, projectOrder, moveConv } = {}) {
+    const existing = this.getHost(hostId);
+    if (!existing) return null;
+
+    if (Array.isArray(convOrder)) {
+      existing.convOrder = convOrder.map((id) => String(id)).filter(Boolean);
+    }
+    if (Array.isArray(projectOrder)) {
+      existing.projectOrder = projectOrder
+        .map((p) => String(p || '').trim().replace(/\/+$/, '') || '/')
+        .filter(Boolean);
+    }
+    if (moveConv && moveConv.id && moveConv.cwd) {
+      const conv = this.getConversation(String(moveConv.id));
+      if (conv && conv.hostId === hostId) {
+        conv.cwd = String(moveConv.cwd).trim() || '~';
+      }
+    }
 
     this._save();
     return this.sanitizeHost(existing);

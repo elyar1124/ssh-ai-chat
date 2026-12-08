@@ -423,6 +423,159 @@ button { font-family: inherit; }
   padding-bottom: 10px;
 }
 
+/* ---- Project Folder Grouping ---- */
+.project-group {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 4px;
+}
+
+.project-group-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 6px 6px 8px;
+  border-radius: 9px;
+  cursor: pointer;
+  user-select: none;
+  color: var(--text-secondary);
+  transition: background 0.13s, color 0.13s;
+}
+.project-group-header:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.project-chevron {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-tertiary);
+  transition: transform 0.16s ease;
+  flex-shrink: 0;
+}
+.project-group.open .project-chevron {
+  transform: rotate(90deg);
+}
+
+.project-folder-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+.project-group.has-active .project-folder-icon {
+  color: var(--accent);
+}
+
+.project-group-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.project-group-count {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  flex-shrink: 0;
+}
+
+.project-group-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+}
+
+.project-group-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: 14px;
+  margin-left: 13px;
+  margin-top: 2px;
+  border-left: 1px solid var(--border);
+}
+.project-group.collapsed .project-group-items {
+  display: none;
+}
+
+.project-group-items .list-item {
+  padding: 7px 8px;
+}
+
+.project-empty-hint {
+  padding: 6px 8px;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+
+.git-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 650;
+  font-family: var(--font-mono);
+  background: var(--emerald-soft);
+  color: var(--emerald);
+  border: 1px solid rgba(52, 211, 153, 0.25);
+  flex-shrink: 0;
+}
+
+/* ---- Long-Press Drag Reordering (Touch + Mouse) ---- */
+.conv-list .list-item,
+.conv-list .project-group-header {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.conv-list.is-dragging {
+  touch-action: none;
+  overflow-y: hidden;
+}
+
+.drag-placeholder {
+  opacity: 0.24 !important;
+  border: 1px dashed var(--accent-border) !important;
+  background: var(--accent-soft) !important;
+  border-radius: 10px;
+}
+
+.project-group.drag-placeholder {
+  opacity: 0.28 !important;
+  border: 1px dashed var(--accent-border);
+  border-radius: 10px;
+}
+
+.project-group-header.drop-target-hover {
+  background: var(--accent-soft) !important;
+  border: 1px solid var(--accent-border);
+  color: var(--accent);
+}
+
+.drag-ghost {
+  position: fixed;
+  z-index: 200;
+  pointer-events: none;
+  margin: 0 !important;
+  border-radius: 11px;
+  background: var(--bg-surface) !important;
+  border: 1px solid var(--accent-border) !important;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.36), 0 0 0 1px var(--accent-soft);
+  transform: scale(1.025);
+  opacity: 0.96;
+  transition: transform 0.12s ease;
+}
+
 .list-item {
   display: flex;
   align-items: center;

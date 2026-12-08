@@ -16,6 +16,10 @@
     pendingAttachments: [], // [{ path, name, size, isImage, uploading }]
     hostModels: {}, // hostId -> { codex: {...}, agy: {...} }
     activeTab: 'chat', // 'chat' | 'files' | 'terminal'
+    convViewMode: localStorage.getItem('ssh_ai_conv_view') || 'grouped', // 'grouped' | 'recent'
+    collapsedProjects: new Set((() => {
+      try { return JSON.parse(localStorage.getItem('ssh_ai_collapsed_projects') || '[]'); } catch { return []; }
+    })()),
     filesDir: '~',
     filesParent: null,
     chatWs: null,
@@ -51,6 +55,9 @@
     monitor: '<svg class="ic ic-sm" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>',
     more: '<svg class="ic ic-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>',
     trash: '<svg class="ic ic-sm" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>',
+    plus: '<svg class="ic ic-sm" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>',
+    list: '<svg class="ic ic-sm" viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>',
+    folderSm: '<svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>',
     chevRight: '<svg class="ic ic-sm chev" viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg>',
     folder: '<svg class="ic" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>',
     image: '<svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>',
@@ -639,79 +646,788 @@
     renderConvList();
   }
 
+  function saveCollapsedProjects() {
+    try {
+      localStorage.setItem('ssh_ai_collapsed_projects', JSON.stringify(Array.from(state.collapsedProjects)));
+    } catch {}
+  }
+
+  function getHostHomePath(host) {
+    const def = String(host?.defaultCwd || '').trim().replace(/\/+$/, '');
+    if (def && def.startsWith('/')) return def;
+    if (host?.username === 'root') return '/root';
+    if (host?.username && !host.username.startsWith('ibssh_')) return `/home/${host.username}`;
+    return '~';
+  }
+
+  function normalizeProjectPath(rawPath, host) {
+    const home = getHostHomePath(host);
+    let p = String(rawPath || '').trim();
+    if (p.length > 1) p = p.replace(/\/+$/, '');
+    if (!p || p === '~' || p === home) return home;
+    if (p.startsWith('~/') && home.startsWith('/')) {
+      return `${home}/${p.slice(2)}`.replace(/\/+$/, '') || '/';
+    }
+    return p;
+  }
+
+  function projectDisplayInfo(normPath, host) {
+    const home = getHostHomePath(host);
+    if (normPath === home || normPath === '~') {
+      return { name: '主目录', subtitle: normPath, isHome: true };
+    }
+    const parts = normPath.split('/').filter(Boolean);
+    return {
+      name: parts[parts.length - 1] || normPath,
+      subtitle: normPath,
+      isHome: false
+    };
+  }
+
+  function syncConvViewToggleBtn() {
+    const btn = $('btn-toggle-conv-view');
+    if (!btn) return;
+    const isGrouped = state.convViewMode === 'grouped';
+    btn.innerHTML = isGrouped ? SVG.folderSm : SVG.list;
+    btn.style.color = isGrouped ? 'var(--accent)' : '';
+    btn.title = isGrouped ? '当前：按项目分组（点击切为按时间平铺）' : '当前：按时间平铺（点击切为按项目分组）';
+  }
+
+  let suppressConvClickUntil = 0;
+
+  function sortConvsByOrder(list, convOrder = []) {
+    if (!Array.isArray(convOrder) || convOrder.length === 0) return list.slice();
+    const rank = new Map(convOrder.map((id, i) => [id, i]));
+    return list.slice().sort((a, b) => {
+      const ra = rank.has(a.id) ? rank.get(a.id) : -1;
+      const rb = rank.has(b.id) ? rank.get(b.id) : -1;
+      if (ra !== -1 && rb !== -1) return ra - rb;
+      if (ra === -1 && rb !== -1) return -1; // newly created chats stay at top
+      if (ra !== -1 && rb === -1) return 1;
+      return (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0);
+    });
+  }
+
+  function sortGroupsByOrder(groups, projectOrder = [], host) {
+    const normOrder = (Array.isArray(projectOrder) ? projectOrder : []).map((p) => normalizeProjectPath(p, host));
+    const rank = new Map(normOrder.map((p, i) => [p, i]));
+    return groups.slice().sort((a, b) => {
+      const ra = rank.has(a.path) ? rank.get(a.path) : -1;
+      const rb = rank.has(b.path) ? rank.get(b.path) : -1;
+      if (ra !== -1 && rb !== -1) return ra - rb;
+      if (ra === -1 && rb !== -1) {
+        const aEmptyPinned = a.pinned && a.convs.length === 0;
+        return aEmptyPinned ? -1 : 1;
+      }
+      if (ra !== -1 && rb === -1) {
+        const bEmptyPinned = b.pinned && b.convs.length === 0;
+        return bEmptyPinned ? 1 : -1;
+      }
+      const aEmptyPinned = a.pinned && a.convs.length === 0;
+      const bEmptyPinned = b.pinned && b.convs.length === 0;
+      if (aEmptyPinned !== bEmptyPinned) return aEmptyPinned ? -1 : 1;
+      return (b.latestAt || 0) - (a.latestAt || 0);
+    });
+  }
+
+  function buildConvItemElement(c, showCwdInSub, host) {
+    const active = c.id === state.selectedConvId;
+    const agentLabel = c.agent === 'agy' ? 'Antigravity' : c.agent === 'shell' ? 'Shell' : 'Codex';
+    const inboxState = computeConvInboxState(c);
+    const qCount = Number(c.queueCount) || 0;
+
+    let pillHtml = '';
+    if (inboxState === 'running') {
+      pillHtml = `<span class="conv-status-pill running">${qCount > 0 ? `执行中·排队${qCount}` : '执行中'}</span>`;
+    } else if (inboxState === 'error') {
+      pillHtml = `<span class="conv-status-pill error">出错</span>`;
+    } else if (inboxState === 'done') {
+      pillHtml = `<span class="conv-status-pill done">新回复</span>`;
+    } else if (inboxState === 'paused_queue') {
+      pillHtml = `<span class="conv-status-pill paused_queue">队列 ${qCount}</span>`;
+    }
+
+    const subText = showCwdInSub
+      ? `${agentLabel} · ${c.cwd || '~'}`
+      : `${agentLabel}${c.messageCount ? ` · ${c.messageCount} 条` : ''}`;
+
+    const el = document.createElement('div');
+    el.className = `list-item ${active ? 'active' : ''}`;
+    el.dataset.convId = c.id;
+    el.dataset.convCwd = normalizeProjectPath(c.cwd || '~', host);
+    el.innerHTML = `
+      <span class="conv-status-dot ${inboxState}"></span>
+      <div class="list-item-main">
+        <div class="conv-title-row">
+          <div class="list-item-title">${escapeHtml(c.title || '新对话')}</div>
+          ${pillHtml}
+        </div>
+        <div class="list-item-sub">${escapeHtml(subText)}</div>
+      </div>
+      <button class="item-action-btn" data-del-conv="${c.id}" title="删除" aria-label="删除对话">${SVG.trash}</button>
+    `;
+
+    el.addEventListener('click', async (e) => {
+      if (Date.now() < suppressConvClickUntil) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      if (e.target.closest('[data-del-conv]')) {
+        if (confirm('确定删除这条对话记录？')) {
+          await deleteConversation(c.id);
+        }
+        return;
+      }
+      await selectConversation(c.id);
+      closeDrawer();
+    });
+
+    return el;
+  }
+
   function renderConvList() {
     const container = $('conv-list');
     container.innerHTML = '';
     renderInboxIndicators();
+    syncConvViewToggleBtn();
 
-    if (state.conversations.length === 0) {
-      container.innerHTML = `<div style="padding:12px;color:var(--text-muted);font-size:13px;">暂无对话，点击右上角「+ 新对话」开始</div>`;
+    const host = getSelectedHost();
+    const pinnedList = Array.isArray(host?.projects) ? host.projects : [];
+    const customConvOrder = Array.isArray(host?.convOrder) ? host.convOrder : [];
+
+    if (state.conversations.length === 0 && pinnedList.length === 0) {
+      container.innerHTML = `<div class="empty-muted">暂无对话，点击右上角「+」开始</div>`;
       return;
     }
 
-    for (const c of state.conversations) {
-      const active = c.id === state.selectedConvId;
-      const agentLabel = c.agent === 'agy' ? 'AGY' : c.agent === 'shell' ? 'Shell' : 'Codex';
-      const inboxState = computeConvInboxState(c);
-      const qCount = Number(c.queueCount) || 0;
+    const sortedConvs = sortConvsByOrder(state.conversations, customConvOrder);
 
-      let pillHtml = '';
-      if (inboxState === 'running') {
-        pillHtml = `<span class="conv-status-pill running">${qCount > 0 ? `执行中·排队${qCount}` : '执行中'}</span>`;
-      } else if (inboxState === 'error') {
-        pillHtml = `<span class="conv-status-pill error">出错</span>`;
-      } else if (inboxState === 'done') {
-        pillHtml = `<span class="conv-status-pill done">新回复</span>`;
-      } else if (inboxState === 'paused_queue') {
-        pillHtml = `<span class="conv-status-pill paused_queue">队列 ${qCount}</span>`;
+    if (state.convViewMode === 'recent') {
+      for (const c of sortedConvs) {
+        container.appendChild(buildConvItemElement(c, true, host));
+      }
+      return;
+    }
+
+    // Grouped by normalized project folder (cwd)
+    const groupMap = new Map();
+    const ensureGroup = (rawPath, pinned = false) => {
+      const norm = normalizeProjectPath(rawPath, host);
+      let g = groupMap.get(norm);
+      if (!g) {
+        g = { path: norm, rawPinnedPath: pinned ? rawPath : null, pinned, convs: [], latestAt: 0 };
+        groupMap.set(norm, g);
+      } else if (pinned) {
+        g.pinned = true;
+        g.rawPinnedPath = rawPath;
+      }
+      return g;
+    };
+
+    for (const p of pinnedList) {
+      ensureGroup(p, true);
+    }
+    for (const c of sortedConvs) {
+      const g = ensureGroup(c.cwd || '~', false);
+      g.convs.push(c);
+      const ts = c.updatedAt || c.createdAt || 0;
+      if (ts > g.latestAt) g.latestAt = ts;
+    }
+
+    const groups = sortGroupsByOrder(Array.from(groupMap.values()), host?.projectOrder, host);
+    const hostId = host?.id || 'default';
+
+    for (const g of groups) {
+      const info = projectDisplayInfo(g.path, host);
+      const collapseKey = `${hostId}::${g.path}`;
+      const isCollapsed = state.collapsedProjects.has(collapseKey);
+      const hasActive = g.convs.some((c) => c.id === state.selectedConvId);
+
+      let groupStatus = 'idle';
+      for (const c of g.convs) {
+        const st = computeConvInboxState(c);
+        if (st === 'running') { groupStatus = 'running'; break; }
+        if (st === 'error') groupStatus = 'error';
+        else if (st === 'done' && groupStatus !== 'error') groupStatus = 'done';
+        else if (st === 'paused_queue' && groupStatus === 'idle') groupStatus = 'paused_queue';
       }
 
-      const el = document.createElement('div');
-      el.className = `list-item ${active ? 'active' : ''}`;
-      el.innerHTML = `
-        <span class="conv-status-dot ${inboxState}"></span>
-        <div class="list-item-main">
-          <div class="conv-title-row">
-            <div class="list-item-title">${escapeHtml(c.title || '新对话')}</div>
-            ${pillHtml}
-          </div>
-          <div class="list-item-sub">${agentLabel} · ${escapeHtml(c.cwd || '~')}</div>
+      const groupEl = document.createElement('div');
+      groupEl.className = `project-group ${isCollapsed ? 'collapsed' : 'open'} ${hasActive ? 'has-active' : ''}`;
+      groupEl.dataset.projectPath = g.path;
+
+      const unpinBtn = g.pinned && g.convs.length === 0
+        ? `<button type="button" class="item-action-btn" data-proj-unpin="1" title="移除该项目组" aria-label="移除项目">${SVG.close}</button>`
+        : '';
+
+      const collapsedDot = isCollapsed && groupStatus !== 'idle'
+        ? `<span class="conv-status-dot ${groupStatus}"></span>`
+        : '';
+
+      const header = document.createElement('div');
+      header.className = 'project-group-header';
+      header.dataset.projectPath = g.path;
+      header.title = info.subtitle;
+      header.innerHTML = `
+        <span class="project-chevron">${SVG.chevRight}</span>
+        <span class="project-folder-icon">${SVG.folderSm}</span>
+        <span class="project-group-name">${escapeHtml(info.name)}</span>
+        ${collapsedDot}
+        <span class="project-group-count">${g.convs.length}</span>
+        <div class="project-group-actions">
+          ${unpinBtn}
+          <button type="button" class="item-action-btn" data-proj-new="1" title="在 ${escapeHtml(info.name)} 下新建对话" aria-label="新建对话">${SVG.plus}</button>
         </div>
-        <button class="item-action-btn" data-del-conv="${c.id}" title="删除" aria-label="删除对话">${SVG.trash}</button>
       `;
 
-      el.addEventListener('click', async (e) => {
-        if (e.target.closest('[data-del-conv]')) {
-          if (confirm('确定删除这条对话记录？')) {
-            await deleteConversation(c.id);
+      header.addEventListener('click', async (e) => {
+        if (Date.now() < suppressConvClickUntil) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+        if (e.target.closest('[data-proj-new]')) {
+          e.stopPropagation();
+          state.collapsedProjects.delete(collapseKey);
+          saveCollapsedProjects();
+          const currentAgent = state.activeConv?.agent || 'codex';
+          await createNewConversation(currentAgent, g.path);
+          closeDrawer();
+          return;
+        }
+        if (e.target.closest('[data-proj-unpin]')) {
+          e.stopPropagation();
+          if (host) {
+            const { host: updatedHost } = await api(
+              `/api/hosts/${encodeURIComponent(host.id)}/projects?path=${encodeURIComponent(g.rawPinnedPath || g.path)}`,
+              { method: 'DELETE' }
+            );
+            const idx = state.hosts.findIndex((h) => h.id === host.id);
+            if (idx !== -1) state.hosts[idx] = updatedHost;
+            renderConvList();
+            showToast(`已移除项目组 ${info.name}`);
           }
           return;
         }
-        await selectConversation(c.id);
-        closeDrawer();
+        if (state.collapsedProjects.has(collapseKey)) {
+          state.collapsedProjects.delete(collapseKey);
+        } else {
+          state.collapsedProjects.add(collapseKey);
+        }
+        saveCollapsedProjects();
+        renderConvList();
       });
 
-      container.appendChild(el);
+      const itemsWrap = document.createElement('div');
+      itemsWrap.className = 'project-group-items';
+      itemsWrap.dataset.projectPath = g.path;
+      if (g.convs.length === 0) {
+        itemsWrap.innerHTML = `<div class="project-empty-hint">暂无对话，点右侧 + 开始</div>`;
+      } else {
+        for (const c of g.convs) {
+          itemsWrap.appendChild(buildConvItemElement(c, false, host));
+        }
+      }
+
+      groupEl.appendChild(header);
+      groupEl.appendChild(itemsWrap);
+      container.appendChild(groupEl);
     }
   }
 
-  async function createNewConversation(agent = 'codex') {
+  // ---- Long-Press Drag Reordering for Conversations & Project Folders (iOS Touch + Desktop Mouse) ----
+  function setupSidebarLongPressDrag() {
+    const listEl = $('conv-list');
+    if (!listEl) return;
+
+    const LONG_PRESS_MS = 300;
+    const MOVE_CANCEL_PX = 8;
+
+    let timer = null;
+    let startX = 0;
+    let startY = 0;
+    let lastY = 0;
+    let pointerType = null; // 'touch' | 'mouse'
+    let candidate = null; // { kind: 'conv' | 'project', el, convId, origProject }
+    let activeDrag = null; // { kind, el, ghost, offsetY, convId, origProject, dropCollapsedProject, origOrderSig }
+    let autoScrollRaf = null;
+
+    const cancelTimer = () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
+
+    const stopAutoScroll = () => {
+      if (autoScrollRaf) {
+        cancelAnimationFrame(autoScrollRaf);
+        autoScrollRaf = null;
+      }
+    };
+
+    const runAutoScroll = () => {
+      if (!activeDrag) return;
+      const rect = listEl.getBoundingClientRect();
+      const edge = 46;
+      if (lastY < rect.top + edge) {
+        listEl.scrollTop -= Math.max(3, Math.round((rect.top + edge - lastY) * 0.25));
+      } else if (lastY > rect.bottom - edge) {
+        listEl.scrollTop += Math.max(3, Math.round((lastY - (rect.bottom - edge)) * 0.25));
+      }
+      autoScrollRaf = requestAnimationFrame(runAutoScroll);
+    };
+
+    const clearHoverTargets = () => {
+      listEl.querySelectorAll('.drop-target-hover').forEach((n) => n.classList.remove('drop-target-hover'));
+    };
+
+    const beginDrag = () => {
+      if (!candidate) return;
+      const { kind, el, convId, origProject } = candidate;
+      const visualSource = kind === 'project' ? el.querySelector('.project-group-header') : el;
+      if (!visualSource) return;
+
+      const rect = visualSource.getBoundingClientRect();
+      const ghost = visualSource.cloneNode(true);
+      ghost.classList.add('drag-ghost');
+      ghost.style.left = `${rect.left}px`;
+      ghost.style.top = `${rect.top}px`;
+      ghost.style.width = `${rect.width}px`;
+      document.body.appendChild(ghost);
+
+      el.classList.add('drag-placeholder');
+      listEl.classList.add('is-dragging');
+      if (navigator.vibrate) {
+        try { navigator.vibrate(12); } catch {}
+      }
+
+      const origOrderSig = kind === 'conv'
+        ? Array.from(listEl.querySelectorAll('.list-item[data-conv-id]')).map((n) => `${n.dataset.convId}@${n.closest('.project-group-items')?.dataset.projectPath || ''}`).join('|')
+        : Array.from(listEl.querySelectorAll('.project-group[data-project-path]')).map((n) => n.dataset.projectPath).join('|');
+
+      activeDrag = {
+        kind,
+        el,
+        ghost,
+        offsetY: startY - rect.top,
+        convId,
+        origProject,
+        dropCollapsedProject: null,
+        origOrderSig
+      };
+      autoScrollRaf = requestAnimationFrame(runAutoScroll);
+    };
+
+    const updateDragPosition = (clientY) => {
+      if (!activeDrag) return;
+      lastY = clientY;
+      activeDrag.ghost.style.top = `${clientY - activeDrag.offsetY}px`;
+      clearHoverTargets();
+      activeDrag.dropCollapsedProject = null;
+
+      if (activeDrag.kind === 'project') {
+        const siblings = Array.from(listEl.querySelectorAll(':scope > .project-group')).filter((n) => n !== activeDrag.el);
+        let inserted = false;
+        for (const sib of siblings) {
+          const r = sib.getBoundingClientRect();
+          if (clientY < r.top + r.height / 2) {
+            listEl.insertBefore(activeDrag.el, sib);
+            inserted = true;
+            break;
+          }
+        }
+        if (!inserted) listEl.appendChild(activeDrag.el);
+        return;
+      }
+
+      // Conversation drag
+      if (state.convViewMode === 'recent') {
+        const siblings = Array.from(listEl.querySelectorAll(':scope > .list-item[data-conv-id]')).filter((n) => n !== activeDrag.el);
+        let inserted = false;
+        for (const sib of siblings) {
+          const r = sib.getBoundingClientRect();
+          if (clientY < r.top + r.height / 2) {
+            listEl.insertBefore(activeDrag.el, sib);
+            inserted = true;
+            break;
+          }
+        }
+        if (!inserted) listEl.appendChild(activeDrag.el);
+        return;
+      }
+
+      // Grouped mode: allow dropping onto a collapsed project header OR live-reordering inside any expanded project
+      const headers = Array.from(listEl.querySelectorAll('.project-group-header[data-project-path]'));
+      for (const h of headers) {
+        const groupEl = h.closest('.project-group');
+        const r = h.getBoundingClientRect();
+        if (clientY >= r.top && clientY <= r.bottom) {
+          const isCollapsed = groupEl?.classList.contains('collapsed');
+          const hasOnlyHint = groupEl?.querySelectorAll('.list-item[data-conv-id]').length === 0;
+          if (isCollapsed || hasOnlyHint) {
+            h.classList.add('drop-target-hover');
+            activeDrag.dropCollapsedProject = h.dataset.projectPath;
+            return;
+          }
+        }
+      }
+
+      // Find best expanded .project-group-items container for clientY
+      const containers = Array.from(listEl.querySelectorAll('.project-group.open > .project-group-items'));
+      let targetContainer = null;
+      let bestDist = Infinity;
+      for (const c of containers) {
+        const r = c.getBoundingClientRect();
+        if (clientY >= r.top - 10 && clientY <= r.bottom + 10) {
+          targetContainer = c;
+          break;
+        }
+        const dist = clientY < r.top ? r.top - clientY : clientY - r.bottom;
+        if (dist < bestDist) {
+          bestDist = dist;
+          targetContainer = c;
+        }
+      }
+      if (!targetContainer) return;
+
+      const emptyHint = targetContainer.querySelector('.project-empty-hint');
+      if (emptyHint) emptyHint.remove();
+
+      const siblings = Array.from(targetContainer.querySelectorAll(':scope > .list-item[data-conv-id]')).filter((n) => n !== activeDrag.el);
+      let inserted = false;
+      for (const sib of siblings) {
+        const r = sib.getBoundingClientRect();
+        if (clientY < r.top + r.height / 2) {
+          targetContainer.insertBefore(activeDrag.el, sib);
+          inserted = true;
+          break;
+        }
+      }
+      if (!inserted) targetContainer.appendChild(activeDrag.el);
+    };
+
+    const finishDrag = async () => {
+      cancelTimer();
+      stopAutoScroll();
+      candidate = null;
+      pointerType = null;
+
+      if (!activeDrag) return;
+      const drag = activeDrag;
+      activeDrag = null;
+      suppressConvClickUntil = Date.now() + 300;
+
+      drag.ghost.remove();
+      drag.el.classList.remove('drag-placeholder');
+      listEl.classList.remove('is-dragging');
+      clearHoverTargets();
+
+      const host = getSelectedHost();
+      if (!host) {
+        renderConvList();
+        return;
+      }
+
+      if (drag.kind === 'project') {
+        const newProjectOrder = Array.from(listEl.querySelectorAll(':scope > .project-group[data-project-path]'))
+          .map((n) => n.dataset.projectPath);
+        const newSig = newProjectOrder.join('|');
+        if (newSig === drag.origOrderSig) return;
+
+        host.projectOrder = newProjectOrder;
+        renderConvList();
+        try {
+          const { host: updated } = await api(`/api/hosts/${encodeURIComponent(host.id)}/order`, {
+            method: 'PUT',
+            body: { projectOrder: newProjectOrder }
+          });
+          const idx = state.hosts.findIndex((h) => h.id === host.id);
+          if (idx !== -1) state.hosts[idx] = updated;
+          showToast('已保存项目排序');
+        } catch (err) {
+          showToast(`保存排序失败：${err.message}`);
+        }
+        return;
+      }
+
+      // Conversation drop
+      let targetProject = drag.dropCollapsedProject ||
+        drag.el.closest('.project-group-items')?.dataset.projectPath ||
+        null;
+
+      let newConvOrder = Array.from(listEl.querySelectorAll('.list-item[data-conv-id]'))
+        .map((n) => n.dataset.convId);
+
+      // Include any conversations hidden inside collapsed groups so order list stays complete
+      const domSet = new Set(newConvOrder);
+      const prevOrdered = sortConvsByOrder(state.conversations, host.convOrder);
+      for (const c of prevOrdered) {
+        if (!domSet.has(c.id)) newConvOrder.push(c.id);
+      }
+
+      if (drag.dropCollapsedProject) {
+        // Place moved conv right before the first conv in the target project (or top)
+        newConvOrder = newConvOrder.filter((id) => id !== drag.convId);
+        const firstInTargetIdx = newConvOrder.findIndex((id) => {
+          const item = state.conversations.find((c) => c.id === id);
+          return item && normalizeProjectPath(item.cwd || '~', host) === drag.dropCollapsedProject;
+        });
+        if (firstInTargetIdx === -1) newConvOrder.unshift(drag.convId);
+        else newConvOrder.splice(firstInTargetIdx, 0, drag.convId);
+      }
+
+      const movedAcrossProject = Boolean(targetProject && targetProject !== drag.origProject);
+      const newSig = Array.from(listEl.querySelectorAll('.list-item[data-conv-id]'))
+        .map((n) => `${n.dataset.convId}@${n.closest('.project-group-items')?.dataset.projectPath || ''}`).join('|');
+
+      if (!movedAcrossProject && newSig === drag.origOrderSig) return;
+
+      // Optimistic local update
+      host.convOrder = newConvOrder;
+      const body = { convOrder: newConvOrder };
+      if (movedAcrossProject) {
+        body.moveConv = { id: drag.convId, cwd: targetProject };
+        const convItem = state.conversations.find((c) => c.id === drag.convId);
+        if (convItem) convItem.cwd = targetProject;
+        if (state.activeConv && state.activeConv.id === drag.convId) {
+          state.activeConv.cwd = targetProject;
+          renderTopbar();
+        }
+      }
+
+      renderConvList();
+
+      try {
+        const { host: updated } = await api(`/api/hosts/${encodeURIComponent(host.id)}/order`, {
+          method: 'PUT',
+          body
+        });
+        const idx = state.hosts.findIndex((h) => h.id === host.id);
+        if (idx !== -1) state.hosts[idx] = updated;
+        if (movedAcrossProject) {
+          const info = projectDisplayInfo(targetProject, host);
+          showToast(`已移入「${info.name}」`);
+        } else {
+          showToast('已保存会话排序');
+        }
+      } catch (err) {
+        showToast(`保存排序失败：${err.message}`);
+        refreshConversations().catch(() => {});
+      }
+    };
+
+    const startCandidate = (type, target, clientX, clientY) => {
+      if (target.closest('button')) return;
+      const convEl = target.closest('.list-item[data-conv-id]');
+      const projHeader = !convEl ? target.closest('.project-group-header[data-project-path]') : null;
+      if (!convEl && !projHeader) return;
+
+      pointerType = type;
+      startX = clientX;
+      startY = clientY;
+      lastY = clientY;
+
+      if (convEl) {
+        candidate = {
+          kind: 'conv',
+          el: convEl,
+          convId: convEl.dataset.convId,
+          origProject: convEl.dataset.convCwd || ''
+        };
+      } else {
+        const groupEl = projHeader.closest('.project-group');
+        if (!groupEl) return;
+        candidate = {
+          kind: 'project',
+          el: groupEl,
+          convId: null,
+          origProject: groupEl.dataset.projectPath || ''
+        };
+      }
+
+      cancelTimer();
+      timer = setTimeout(() => {
+        timer = null;
+        beginDrag();
+      }, LONG_PRESS_MS);
+    };
+
+    // Touch events (iOS Safari / Android)
+    listEl.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 1) return;
+      const t = e.touches[0];
+      startCandidate('touch', e.target, t.clientX, t.clientY);
+    }, { passive: true });
+
+    listEl.addEventListener('touchmove', (e) => {
+      if (pointerType !== 'touch' || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      if (!activeDrag) {
+        if (Math.hypot(t.clientX - startX, t.clientY - startY) > MOVE_CANCEL_PX) {
+          cancelTimer();
+          candidate = null;
+          pointerType = null;
+        }
+        return;
+      }
+      e.preventDefault();
+      updateDragPosition(t.clientY);
+    }, { passive: false });
+
+    listEl.addEventListener('touchend', () => {
+      if (pointerType === 'touch') finishDrag();
+    }, { passive: true });
+
+    listEl.addEventListener('touchcancel', () => {
+      if (pointerType === 'touch') finishDrag();
+    }, { passive: true });
+
+    // Mouse events (Desktop)
+    listEl.addEventListener('mousedown', (e) => {
+      if (e.button !== 0 || pointerType === 'touch') return;
+      startCandidate('mouse', e.target, e.clientX, e.clientY);
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      if (pointerType !== 'mouse') return;
+      if (!activeDrag) {
+        if (Math.hypot(e.clientX - startX, e.clientY - startY) > MOVE_CANCEL_PX) {
+          cancelTimer();
+          candidate = null;
+          pointerType = null;
+        }
+        return;
+      }
+      e.preventDefault();
+      updateDragPosition(e.clientY);
+    });
+
+    window.addEventListener('mouseup', () => {
+      if (pointerType === 'mouse') finishDrag();
+    });
+  }
+
+  setupSidebarLongPressDrag();
+
+  $('btn-toggle-conv-view')?.addEventListener('click', () => {
+    state.convViewMode = state.convViewMode === 'grouped' ? 'recent' : 'grouped';
+    localStorage.setItem('ssh_ai_conv_view', state.convViewMode);
+    renderConvList();
+    showToast(state.convViewMode === 'grouped' ? '已切换：按项目文件夹分组' : '已切换：按最近时间平铺');
+  });
+
+  async function createNewConversation(agent = 'codex', cwdOverride = null) {
     const host = getSelectedHost();
     if (!host) {
       openHostModal(null);
       return;
     }
+    const targetCwd = cwdOverride || state.activeConv?.cwd || host.defaultCwd || '~';
     const { conversation } = await api('/api/conversations', {
       method: 'POST',
       body: {
         hostId: host.id,
         agent,
-        cwd: host.defaultCwd || '~'
+        cwd: targetCwd
       }
     });
+    const norm = normalizeProjectPath(conversation.cwd, host);
+    state.collapsedProjects.delete(`${host.id}::${norm}`);
+    saveCollapsedProjects();
     await refreshConversations();
     await selectConversation(conversation.id);
   }
+
+  // ---- Add Project Folder Modal ----
+  async function addAndOpenProject(projectPath) {
+    const host = getSelectedHost();
+    if (!host) return;
+    const cleaned = String(projectPath || '').trim();
+    if (!cleaned) return;
+    const { host: updatedHost } = await api(`/api/hosts/${encodeURIComponent(host.id)}/projects`, {
+      method: 'POST',
+      body: { path: cleaned }
+    });
+    const idx = state.hosts.findIndex((h) => h.id === host.id);
+    if (idx !== -1) state.hosts[idx] = updatedHost;
+
+    const norm = normalizeProjectPath(cleaned, updatedHost);
+    state.collapsedProjects.delete(`${host.id}::${norm}`);
+    saveCollapsedProjects();
+    $('project-modal').classList.add('hidden');
+    closeDrawer();
+
+    const currentAgent = state.activeConv?.agent || 'codex';
+    await createNewConversation(currentAgent, norm);
+    const info = projectDisplayInfo(norm, updatedHost);
+    showToast(`已添加项目「${info.name}」并新建对话`);
+  }
+
+  async function openProjectModal() {
+    const host = getSelectedHost();
+    if (!host) {
+      showToast('请先选择主机');
+      return;
+    }
+    $('custom-project-path').value = '';
+    $('project-modal').classList.remove('hidden');
+    const listEl = $('project-scan-list');
+    listEl.innerHTML = `<div class="empty-muted">正在扫描主机上的项目目录...</div>`;
+
+    try {
+      const data = await api(`/api/hosts/${encodeURIComponent(host.id)}/projects/scan`);
+      const dirs = data.dirs || [];
+      const existingSet = new Set([
+        ...(host.projects || []).map((p) => normalizeProjectPath(p, host)),
+        ...state.conversations.map((c) => normalizeProjectPath(c.cwd, host))
+      ]);
+
+      if (dirs.length === 0) {
+        listEl.innerHTML = `<div class="empty-muted">未扫描到子目录，可在下方手动输入路径</div>`;
+        return;
+      }
+
+      listEl.innerHTML = dirs.map((d) => {
+        const norm = normalizeProjectPath(d.path, host);
+        const added = existingSet.has(norm);
+        return `
+          <button type="button" class="model-option ${added ? 'active' : ''}" data-pick-project="${escapeHtml(d.path)}">
+            <span class="file-card-icon dir" style="width:32px;height:32px;">${SVG.folderSm}</span>
+            <div class="model-option-main">
+              <div style="display:flex;align-items:center;gap:6px;">
+                <span class="model-option-name">${escapeHtml(d.name)}</span>
+                ${d.isGit ? '<span class="git-pill">git</span>' : ''}
+              </div>
+              <div class="model-option-id">${escapeHtml(d.path)}</div>
+            </div>
+            ${added ? `<span class="model-check" title="已在侧边栏中">${SVG.check}</span>` : ''}
+          </button>
+        `;
+      }).join('');
+
+      listEl.querySelectorAll('[data-pick-project]').forEach((btn) => {
+        btn.addEventListener('click', () => addAndOpenProject(btn.dataset.pickProject));
+      });
+    } catch (err) {
+      listEl.innerHTML = `<div style="padding:14px;color:var(--danger);">扫描失败：${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  $('btn-add-project')?.addEventListener('click', () => {
+    closeDrawer();
+    openProjectModal();
+  });
+  $('btn-refresh-projects')?.addEventListener('click', openProjectModal);
+  $('btn-add-custom-project')?.addEventListener('click', () => {
+    const val = $('custom-project-path').value.trim();
+    if (!val) {
+      showToast('请输入目录路径');
+      return;
+    }
+    addAndOpenProject(val);
+  });
 
   async function selectConversation(convId) {
     const data = await api(`/api/conversations/${encodeURIComponent(convId)}`);
@@ -1739,6 +2455,7 @@
     state.activeConv = conversation;
     renderTopbar();
     renderComposerMeta();
+    refreshConversations();
     showToast(`已将对话目录设为 ${state.filesDir}`);
   });
 

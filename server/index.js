@@ -245,6 +245,70 @@ app.post('/api/hosts/:id/test', async (req, res) => {
   }
 });
 
+// ---- Host Project Folder APIs ----
+app.post('/api/hosts/:id/projects', (req, res) => {
+  const projectPath = String(req.body?.path || '').trim();
+  if (!projectPath) return res.status(400).json({ error: '请填写项目目录路径' });
+  const host = store.addHostProject(req.params.id, projectPath);
+  if (!host) return res.status(404).json({ error: '主机不存在' });
+  res.json({ host });
+});
+
+app.delete('/api/hosts/:id/projects', (req, res) => {
+  const projectPath = String(req.query.path || req.body?.path || '').trim();
+  if (!projectPath) return res.status(400).json({ error: '缺少项目目录路径' });
+  const host = store.removeHostProject(req.params.id, projectPath);
+  if (!host) return res.status(404).json({ error: '主机不存在' });
+  res.json({ host });
+});
+
+app.put('/api/hosts/:id/order', (req, res) => {
+  const host = store.updateHostOrder(req.params.id, req.body || {});
+  if (!host) return res.status(404).json({ error: '主机不存在' });
+  res.json({ host });
+});
+
+app.get('/api/hosts/:id/projects/scan', async (req, res) => {
+  const host = store.getHost(req.params.id);
+  if (!host) return res.status(404).json({ error: '主机不存在' });
+  try {
+    const baseDir = String(req.query.dir || host.defaultCwd || '~').trim() || '~';
+    const b64Base = Buffer.from(baseDir, 'utf8').toString('base64');
+    const pyScript = [
+      'import os, json, base64',
+      `raw = base64.b64decode('${b64Base}').decode('utf-8', 'ignore').strip()`,
+      'home = os.path.expanduser("~")',
+      'base = os.path.abspath(os.path.expanduser(raw or "~"))',
+      'dirs = []',
+      'if os.path.isdir(base):',
+      '    for entry in sorted(os.scandir(base), key=lambda e: e.name.lower()):',
+      '        if entry.name.startswith("."):',
+      '            continue',
+      '        try:',
+      '            if not entry.is_dir(follow_symlinks=True):',
+      '                continue',
+      '            full = os.path.abspath(entry.path)',
+      '            is_git = os.path.exists(os.path.join(full, ".git"))',
+      '            mtime = int(entry.stat(follow_symlinks=True).st_mtime * 1000)',
+      '            dirs.append({"name": entry.name, "path": full, "isGit": is_git, "mtime": mtime})',
+      '        except Exception:',
+      '            pass',
+      'dirs.sort(key=lambda d: (0 if d["isGit"] else 1, -d["mtime"]))',
+      'print(json.dumps({"homeDir": home, "baseDir": base, "dirs": dirs[:80]}, ensure_ascii=False))'
+    ].join('\n');
+    const b64Py = Buffer.from(pyScript, 'utf8').toString('base64');
+    const cmd = `python3 -c "import base64; exec(base64.b64decode('${b64Py}'))"`;
+    const r = await execOnce(host, cmd, 12000);
+    if (r.code !== 0) {
+      return res.status(400).json({ error: r.stderr.trim() || '扫描项目目录失败' });
+    }
+    const parsed = JSON.parse(r.stdout.trim() || '{}');
+    res.json(parsed);
+  } catch (err) {
+    res.status(400).json({ error: err.message || '扫描项目目录失败' });
+  }
+});
+
 // ---- File Transfer & Remote Browser APIs ----
 app.get('/api/hosts/:id/files', async (req, res) => {
   const host = store.getHost(req.params.id);

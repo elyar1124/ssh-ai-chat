@@ -79,6 +79,12 @@
             <span id="inbox-summary" class="inbox-summary hidden"></span>
           </div>
           <div class="section-actions">
+            <button id="btn-toggle-conv-view" class="ghost-icon-btn" title="切换项目分组 / 时间流视图" aria-label="切换视图">
+              <svg width="14" height="14" class="ic ic-sm" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+            </button>
+            <button id="btn-add-project" class="ghost-icon-btn" title="添加项目文件夹" aria-label="添加项目文件夹">
+              <svg width="14" height="14" class="ic ic-sm" viewBox="0 0 24 24"><path d="M12 10v6"/><path d="M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+            </button>
             <button id="btn-open-sync" class="ghost-icon-btn" title="同步电脑端 Codex / AGY 会话" aria-label="同步电脑会话">
               <svg width="14" height="14" class="ic ic-sm" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
             </button>
@@ -537,6 +543,40 @@
       </div>
       <div class="modal-body">
         <div id="perm-options-list" class="model-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Add Project Folder -->
+  <div id="project-modal" class="modal-overlay hidden">
+    <div class="modal-sheet">
+      <div class="sheet-handle"></div>
+      <div class="modal-header">
+        <h2>添加项目文件夹</h2>
+        <div style="display:flex;align-items:center;gap:4px;">
+          <button type="button" id="btn-refresh-projects" class="ghost-icon-btn" title="重新扫描目录" aria-label="刷新目录">
+            <svg width="14" height="14" class="ic ic-sm" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+          </button>
+          <button class="ghost-icon-btn modal-close" data-close="project-modal" aria-label="关闭">
+            <svg width="16" height="16" class="ic" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div class="form-row">
+          <label>扫描主机上的项目目录（点选立即加入并新建对话）</label>
+          <div id="project-scan-list" class="model-list">
+            <div class="empty-muted">正在扫描远端项目目录...</div>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <label>或手动输入任意目录路径</label>
+          <div class="quick-parse-row">
+            <input id="custom-project-path" type="text" placeholder="例如 /root/my-project 或 /var/www/app" />
+            <button type="button" id="btn-add-custom-project" class="btn-primary sm">添加</button>
+          </div>
+        </div>
       </div>
     </div>
   </div>
