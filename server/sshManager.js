@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { Client } from 'ssh2';
+import { AGENT_REGISTRY } from './agentRegistry.js';
 
 function resolveHome(p) {
   if (!p) return p;
@@ -224,49 +225,70 @@ export function execOnce(hostConfig, command, timeoutMs = 15000) {
 }
 
 /**
- * Test SSH/local connectivity and probe installed agents (agy, codex).
+ * Test SSH/local connectivity and probe all supported CLI agents in AGENT_REGISTRY.
  */
 export async function testHost(hostConfig) {
-  const probeCmd = [
-    'export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:$HOME/.bun/bin:/usr/local/bin:$PATH"',
-    '[ -f "$HOME/.profile" ] && . "$HOME/.profile" 2>/dev/null || true',
-    'echo "UNAME:$(uname -srm)"',
-    'echo "HOME:$HOME"',
-    'echo "PWD:$(pwd)"',
-    'echo "AGY:$(command -v agy 2>/dev/null || true)"',
-    'echo "CODEX:$(command -v codex 2>/dev/null || true)"'
-  ].join('; ');
+  const aiDefs = AGENT_REGISTRY.filter((a) => a.isAi);
+  const pyCode = [
+    'import json, os, platform, shutil, subprocess',
+    'env = os.environ.copy()',
+    'extra_paths = [os.path.expanduser("~/.local/bin"), os.path.expanduser("~/.npm-global/bin"), os.path.expanduser("~/.bun/bin"), "/usr/local/bin"]',
+    'env["PATH"] = ":".join(extra_paths) + ":" + env.get("PATH", "")',
+    `defs = ${JSON.stringify(aiDefs.map((a) => ({ id: a.id, binary: a.binary, versionArgs: a.versionArgs || ['--version'] })))}`,
+    'agents = {}',
+    'for d in defs:',
+    '    aid = d["id"]',
+    '    p = shutil.which(d["binary"], path=env["PATH"]) or ""',
+    '    ver = ""',
+    '    if p:',
+    '        try:',
+    '            r = subprocess.run([p] + (d.get("versionArgs") or ["--version"]), capture_output=True, text=True, timeout=5, env=env)',
+    '            txt = ((r.stdout or "") + "\\n" + (r.stderr or "")).strip()',
+    '            for ln in txt.splitlines():',
+    '                s = ln.strip()',
+    '                if s:',
+    '                    ver = s[:80]',
+    '                    break',
+    '        except Exception:',
+    '            pass',
+    '    agents[aid] = {"installed": bool(p), "path": p, "version": ver}',
+    'agents["shell"] = {"installed": True, "path": shutil.which("bash") or "/bin/sh", "version": ""}',
+    'print(json.dumps({"uname": " ".join([platform.system(), platform.release(), platform.machine()]), "home": os.path.expanduser("~"), "pwd": os.getcwd(), "agents": agents}, ensure_ascii=False))'
+  ].join('\n');
+
+  const b64Py = Buffer.from(pyCode, 'utf8').toString('base64');
+  const probeCmd = `python3 -c "import base64; exec(base64.b64decode('${b64Py}'))"`;
 
   const startedAt = Date.now();
-  const res = await execOnce(hostConfig, probeCmd, 15000);
+  const res = await execOnce(hostConfig, probeCmd, 20000);
   const latencyMs = Date.now() - startedAt;
 
-  const info = {
+  let parsed = {};
+  try {
+    const out = (res.stdout || '').trim();
+    const lastLine = out.split(/\r?\n/).filter(Boolean).pop() || '{}';
+    parsed = JSON.parse(lastLine);
+  } catch {
+    parsed = {};
+  }
+
+  const agents = parsed.agents || {};
+  const agyPath = agents.agy?.path || '';
+  const codexPath = agents.codex?.path || '';
+
+  return {
     ok: res.code === 0,
     latencyMs,
-    uname: '',
-    home: '',
-    pwd: '',
-    hasAgy: false,
-    agyPath: '',
-    hasCodex: false,
-    codexPath: '',
+    uname: parsed.uname || '',
+    home: parsed.home || '',
+    pwd: parsed.pwd || '',
+    hasAgy: Boolean(agyPath),
+    agyPath,
+    hasCodex: Boolean(codexPath),
+    codexPath,
+    agents,
     stderr: res.stderr.trim()
   };
-
-  for (const line of res.stdout.split(/\r?\n/)) {
-    if (line.startsWith('UNAME:')) info.uname = line.slice(6).trim();
-    else if (line.startsWith('HOME:')) info.home = line.slice(5).trim();
-    else if (line.startsWith('PWD:')) info.pwd = line.slice(4).trim();
-    else if (line.startsWith('AGY:')) {
-      info.agyPath = line.slice(4).trim();
-      info.hasAgy = Boolean(info.agyPath);
-    } else if (line.startsWith('CODEX:')) {
-      info.codexPath = line.slice(6).trim();
-      info.hasCodex = Boolean(info.codexPath);
-    }
-  }
-  return info;
 }
 
 /**

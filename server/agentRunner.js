@@ -1,5 +1,6 @@
 import { execStream } from './sshManager.js';
 import { detectOutputFiles } from './fileManager.js';
+import { agentDisplayName, isAiAgent } from './agentRegistry.js';
 
 function shellSingleQuote(str) {
   return `'${String(str).replace(/'/g, "'\\''")}'`;
@@ -28,12 +29,6 @@ function enrichPromptWithAttachments(prompt, attachments = []) {
 }
 
 const MAX_HANDOFF_CHARS = 12000;
-
-function agentDisplayName(agent) {
-  if (agent === 'agy') return 'Antigravity';
-  if (agent === 'shell') return 'Shell';
-  return 'Codex';
-}
 
 function clipText(str, maxLen) {
   const s = String(str || '').trim();
@@ -104,7 +99,7 @@ function formatMessageForHandoff(msg, fallbackAgent) {
 export function buildHandoffContext({ conversation, historyMessages, handoffState }) {
   if (!handoffState || !handoffState.needed) return null;
   const targetAgent = conversation?.agent || 'codex';
-  if (targetAgent !== 'codex' && targetAgent !== 'agy') return null;
+  if (!isAiAgent(targetAgent)) return null;
 
   const list = Array.isArray(historyMessages) ? historyMessages : [];
   const slice = list.slice(Math.max(0, Number(handoffState.fromIndex) || 0));
@@ -295,6 +290,81 @@ export function buildCodexCommand(conv, attachments = []) {
     return `${envPrelude(conv.cwd)}; codex exec resume ${commonFlags.join(' ')} ${shellSingleQuote(conv.remoteSessionId)} -`;
   }
   return `${envPrelude(conv.cwd)}; codex exec ${commonFlags.join(' ')} -`;
+}
+
+export function buildClaudeCommand(conv) {
+  const opts = conv.options || {};
+  const permMode = resolvePermissionMode(opts);
+  const flags = ['-p "$PROMPT"', '--output-format', 'stream-json', '--verbose'];
+
+  if (conv.remoteSessionId) {
+    flags.push('--resume', shellSingleQuote(conv.remoteSessionId));
+  }
+  if (permMode === 'plan') {
+    flags.push('--permission-mode', 'plan');
+  } else if (permMode === 'safe') {
+    flags.push('--permission-mode', 'acceptEdits');
+  } else {
+    flags.push('--dangerously-skip-permissions');
+  }
+  if (opts.model) {
+    flags.push('--model', shellSingleQuote(opts.model));
+  }
+  if (opts.effort && ['low', 'medium', 'high', 'max'].includes(opts.effort)) {
+    flags.push('--effort', opts.effort);
+  }
+
+  return `${envPrelude(conv.cwd)}; PROMPT=$(cat); claude ${flags.join(' ')} </dev/null`;
+}
+
+export function buildOpenCodeCommand(conv, attachments = []) {
+  const opts = conv.options || {};
+  const permMode = resolvePermissionMode(opts);
+  const flags = ['run', '--format', 'json', '--thinking'];
+
+  if (conv.remoteSessionId) {
+    flags.push('-s', shellSingleQuote(conv.remoteSessionId));
+  }
+  if (permMode === 'plan') {
+    flags.push('--agent', 'plan');
+  } else if (permMode === 'full') {
+    flags.push('--auto');
+  }
+  if (opts.model) {
+    flags.push('-m', shellSingleQuote(opts.model));
+  }
+  if (opts.effort && ['minimal', 'low', 'medium', 'high', 'max'].includes(opts.effort)) {
+    flags.push('--variant', opts.effort);
+  }
+  for (const att of attachments) {
+    if (att && att.path) {
+      flags.push('-f', shellSingleQuote(att.path));
+    }
+  }
+
+  return `${envPrelude(conv.cwd)}; PROMPT=$(cat); opencode ${flags.join(' ')} "$PROMPT" </dev/null`;
+}
+
+export function buildGeminiCommand(conv) {
+  const opts = conv.options || {};
+  const permMode = resolvePermissionMode(opts);
+  const flags = ['-p "$PROMPT"', '--output-format', 'stream-json'];
+
+  if (conv.remoteSessionId) {
+    flags.push('--resume', shellSingleQuote(conv.remoteSessionId));
+  }
+  if (permMode === 'plan') {
+    flags.push('--approval-mode', 'plan');
+  } else if (permMode === 'safe') {
+    flags.push('--approval-mode', 'auto_edit');
+  } else {
+    flags.push('--yolo');
+  }
+  if (opts.model) {
+    flags.push('-m', shellSingleQuote(opts.model));
+  }
+
+  return `${envPrelude(conv.cwd)}; PROMPT=$(cat); gemini ${flags.join(' ')} </dev/null`;
 }
 
 function buildShellCommand(prompt, conv) {
@@ -687,6 +757,249 @@ function handleAgyLine(line, turn) {
   }
 }
 
+function handleClaudeLine(line, turn) {
+  const trimmed = line.trim();
+  if (!trimmed) return;
+
+  let evt;
+  try {
+    evt = JSON.parse(trimmed);
+  } catch {
+    turn.state.content += (turn.state.content ? '\n' : '') + trimmed;
+    turn.emit();
+    return;
+  }
+
+  const { state, candidateFiles, emit, upsertTool } = turn;
+
+  const sid = evt.session_id || evt.sessionId;
+  if (sid && !state.remoteSessionId) {
+    state.remoteSessionId = sid;
+  }
+
+  if (evt.type === 'system') {
+    emit();
+    return;
+  }
+
+  // Claude stream_event wrapper
+  if (evt.type === 'stream_event' && evt.event) {
+    const inner = evt.event;
+    if (inner.type === 'content_block_delta' && inner.delta) {
+      if (inner.delta.type === 'text_delta' && inner.delta.text) {
+        state.content += inner.delta.text;
+        emit();
+      } else if (inner.delta.type === 'thinking_delta' && inner.delta.thinking) {
+        state.thinking += inner.delta.thinking;
+        emit();
+      }
+    }
+    return;
+  }
+
+  // Tool results come back in `type: "user"` blocks
+  if (evt.type === 'user' && evt.message && Array.isArray(evt.message.content)) {
+    let changed = false;
+    for (const b of evt.message.content) {
+      if (b && b.type === 'tool_result' && b.tool_use_id) {
+        const outText = typeof b.content === 'string'
+          ? b.content
+          : Array.isArray(b.content)
+            ? b.content.map((c) => (typeof c === 'string' ? c : c?.text || '')).join('\n')
+            : JSON.stringify(b.content || '');
+        upsertTool({
+          id: b.tool_use_id,
+          output: outText.slice(0, 6000),
+          status: b.is_error ? 'error' : 'done'
+        });
+        changed = true;
+      }
+    }
+    if (changed) emit();
+    return;
+  }
+
+  // Reuse AGY's Claude/OpenAI-style assistant/result/error parser
+  handleAgyLine(trimmed, turn);
+}
+
+function handleOpenCodeLine(line, turn) {
+  const trimmed = line.trim();
+  if (!trimmed) return;
+
+  let evt;
+  try {
+    evt = JSON.parse(trimmed);
+  } catch {
+    turn.state.content += (turn.state.content ? '\n' : '') + trimmed;
+    turn.emit();
+    return;
+  }
+
+  const { state, candidateFiles, emit, upsertTool } = turn;
+
+  const sid = evt.sessionID || evt.session_id || evt.sessionId || evt.part?.sessionID;
+  if (sid && !state.remoteSessionId) {
+    state.remoteSessionId = sid;
+  }
+
+  const part = evt.part || evt;
+  const type = evt.type || part.type;
+
+  if (type === 'text') {
+    const txt = part.text || evt.text || '';
+    if (txt) {
+      if (!turn._ocTextMap) turn._ocTextMap = new Map();
+      const key = part.id || `t_${turn._ocTextMap.size}`;
+      turn._ocTextMap.set(key, txt);
+      state.content = Array.from(turn._ocTextMap.values()).join('\n\n');
+      emit();
+    }
+    return;
+  }
+
+  if (type === 'reasoning' || type === 'thinking') {
+    const t = part.text || part.thinking || evt.text || '';
+    if (t) {
+      if (!turn._ocThinkMap) turn._ocThinkMap = new Map();
+      const key = part.id || `r_${turn._ocThinkMap.size}`;
+      turn._ocThinkMap.set(key, t);
+      state.thinking = Array.from(turn._ocThinkMap.values()).join('\n\n');
+      emit();
+    }
+    return;
+  }
+
+  if (type === 'tool_use' || type === 'tool') {
+    const st = part.state || {};
+    const toolName = part.tool || part.name || 'Tool';
+    const inputObj = st.input || part.input || {};
+    const filePath = inputObj.filePath || inputObj.path || inputObj.file_path || inputObj.Path;
+    if (filePath && /write|edit|patch|create/i.test(String(toolName))) {
+      candidateFiles.add(filePath);
+    }
+    const title = st.title || inputObj.command || filePath || toolName;
+    const rawStatus = String(st.status || 'completed').toLowerCase();
+    const status = rawStatus === 'running' || rawStatus === 'pending'
+      ? 'running'
+      : rawStatus === 'error' || rawStatus === 'failed'
+        ? 'error'
+        : 'done';
+    upsertTool({
+      id: part.callID || part.id || `oc_tool_${state.tools.length}`,
+      name: toolName,
+      title: String(title).slice(0, 120),
+      input: typeof inputObj === 'string' ? inputObj : JSON.stringify(inputObj, null, 2),
+      output: typeof st.output === 'string' ? st.output.slice(0, 6000) : (st.error || ''),
+      status
+    });
+    emit();
+    return;
+  }
+
+  if (type === 'step_finish') {
+    if (part.tokens) {
+      state.usage = part.tokens;
+    }
+    for (const t of state.tools) {
+      if (t.status === 'running') t.status = 'done';
+    }
+    emit();
+    return;
+  }
+
+  if (type === 'error') {
+    const errMsg = evt.error?.data?.message || evt.error?.message || evt.message || JSON.stringify(evt);
+    state.error = state.error ? `${state.error}\n${errMsg}` : errMsg;
+    emit();
+  }
+}
+
+function handleGeminiLine(line, turn) {
+  const trimmed = line.trim();
+  if (!trimmed) return;
+
+  let evt;
+  try {
+    evt = JSON.parse(trimmed);
+  } catch {
+    turn.state.content += (turn.state.content ? '\n' : '') + trimmed;
+    turn.emit();
+    return;
+  }
+
+  const { state, candidateFiles, emit, upsertTool } = turn;
+
+  const sid = evt.session_id || evt.sessionId;
+  if (sid && !state.remoteSessionId) {
+    state.remoteSessionId = sid;
+  }
+
+  if (evt.type === 'init') {
+    emit();
+    return;
+  }
+
+  if (evt.type === 'message' && evt.role === 'assistant') {
+    if (typeof evt.content === 'string' && evt.content) {
+      if (evt.delta) {
+        state.content += evt.content;
+      } else if (!state.content.endsWith(evt.content)) {
+        state.content += (state.content ? '\n\n' : '') + evt.content;
+      }
+      emit();
+    }
+    return;
+  }
+
+  if (evt.type === 'tool_use') {
+    const params = evt.parameters || evt.input || {};
+    const toolName = evt.tool_name || evt.name || 'Tool';
+    const filePath = params.file_path || params.path || params.target_file;
+    if (filePath && /write|edit|replace|create/i.test(String(toolName))) {
+      candidateFiles.add(filePath);
+    }
+    const title = params.command || filePath || params.query || toolName;
+    upsertTool({
+      id: evt.tool_id || evt.id || `gem_tool_${state.tools.length}`,
+      name: toolName,
+      title: String(title).slice(0, 120),
+      input: typeof params === 'string' ? params : JSON.stringify(params, null, 2),
+      output: '',
+      status: 'running'
+    });
+    emit();
+    return;
+  }
+
+  if (evt.type === 'tool_result') {
+    upsertTool({
+      id: evt.tool_id || evt.id || `gem_tool_${Math.max(0, state.tools.length - 1)}`,
+      output: typeof evt.output === 'string' ? evt.output.slice(0, 6000) : JSON.stringify(evt.output || ''),
+      status: evt.status === 'error' ? 'error' : 'done'
+    });
+    emit();
+    return;
+  }
+
+  if (evt.type === 'result') {
+    if (evt.status && evt.status !== 'success') {
+      state.error = evt.error?.message || evt.message || `执行状态: ${evt.status}`;
+    }
+    if (evt.stats) state.usage = evt.stats;
+    for (const t of state.tools) {
+      if (t.status === 'running') t.status = 'done';
+    }
+    emit();
+    return;
+  }
+
+  if (evt.type === 'error') {
+    state.error = evt.error?.message || evt.message || JSON.stringify(evt);
+    emit();
+  }
+}
+
 export function buildSteerPrefix(interruptedSummary = '') {
   const parts = [
     '[用户中途引导（Steer）]',
@@ -716,25 +1029,29 @@ export function runAgentTurn({
   let cmd;
   let stdin = null;
 
-  if (agent === 'codex') {
+  if (isAiAgent(agent)) {
     const userPayload = enrichPromptWithAttachments(prompt, attachments);
     const prefixes = [handoffText, steerText].filter(Boolean);
     const finalPrompt = prefixes.length
       ? `${prefixes.join('\n\n')}\n\n[用户最新消息]\n${userPayload}`
       : userPayload;
-    cmd = buildCodexCommand(conversation, attachments);
-    stdin = finalPrompt;
-  } else if (agent === 'agy') {
-    const userPayload = enrichPromptWithAttachments(prompt, attachments);
-    const prefixes = [handoffText, steerText].filter(Boolean);
-    const finalPrompt = prefixes.length
-      ? `${prefixes.join('\n\n')}\n\n[用户最新消息]\n${userPayload}`
-      : userPayload;
-    cmd = buildAgyCommand(conversation);
+    if (agent === 'codex') cmd = buildCodexCommand(conversation, attachments);
+    else if (agent === 'agy') cmd = buildAgyCommand(conversation);
+    else if (agent === 'claude') cmd = buildClaudeCommand(conversation);
+    else if (agent === 'opencode') cmd = buildOpenCodeCommand(conversation, attachments);
+    else if (agent === 'gemini') cmd = buildGeminiCommand(conversation);
     stdin = finalPrompt;
   } else {
     cmd = buildShellCommand(prompt, conversation);
   }
+
+  const dispatchLine = (line) => {
+    if (agent === 'codex') handleCodexLine(line, turn);
+    else if (agent === 'agy') handleAgyLine(line, turn);
+    else if (agent === 'claude') handleClaudeLine(line, turn);
+    else if (agent === 'opencode') handleOpenCodeLine(line, turn);
+    else if (agent === 'gemini') handleGeminiLine(line, turn);
+  };
 
   let stdoutBuf = '';
   let stderrText = '';
@@ -751,8 +1068,7 @@ export function runAgentTurn({
       const lines = stdoutBuf.split(/\r?\n/);
       stdoutBuf = lines.pop() || '';
       for (const line of lines) {
-        if (agent === 'codex') handleCodexLine(line, turn);
-        else if (agent === 'agy') handleAgyLine(line, turn);
+        dispatchLine(line);
       }
     },
     onStderr(chunk) {
@@ -775,8 +1091,7 @@ export function runAgentTurn({
     },
     async onClose(code, aborted) {
       if (stdoutBuf.trim() && agent !== 'shell') {
-        if (agent === 'codex') handleCodexLine(stdoutBuf, turn);
-        else if (agent === 'agy') handleAgyLine(stdoutBuf, turn);
+        dispatchLine(stdoutBuf);
       }
 
       for (const t of turn.state.tools) {

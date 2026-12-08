@@ -1,6 +1,7 @@
 import { execOnce } from './sshManager.js';
+import { SKILL_AGENT_IDS } from './agentRegistry.js';
 
-const VALID_AGENTS = ['agy', 'codex', 'claude'];
+const VALID_AGENTS = SKILL_AGENT_IDS;
 const VALID_SKILL_NAME = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 
 function sanitizeTargets(targets) {
@@ -22,6 +23,7 @@ function assertSkillName(name) {
 async function runPythonJson(host, pyCode, payload = {}, timeoutMs = 20000) {
   const enrichedPayload = {
     projectDirs: Array.isArray(host?.projects) ? host.projects : [],
+    enabledAgents: Array.isArray(host?.enabledAgents) ? host.enabledAgents : null,
     ...payload
   };
   const payloadB64 = Buffer.from(JSON.stringify(enrichedPayload), 'utf8').toString('base64');
@@ -49,20 +51,27 @@ import os, re, shutil, subprocess
 
 HOME = os.path.expanduser('~')
 HUB_DIR = os.path.join(HOME, '.agents', 'skills')
+ALL_AGENT_IDS = ('agy', 'codex', 'claude', 'opencode', 'gemini')
 AGENT_DIRS = {
     'agy': os.path.join(HOME, '.gemini', 'config', 'skills'),
     'codex': os.path.join(HOME, '.codex', 'skills'),
     'claude': os.path.join(HOME, '.claude', 'skills'),
+    'opencode': os.path.join(HOME, '.config', 'opencode', 'skills'),
+    'gemini': os.path.join(HOME, '.gemini', 'skills'),
 }
 AGENT_LABELS = {
     'agy': 'Antigravity',
     'codex': 'Codex',
     'claude': 'Claude',
+    'opencode': 'OpenCode',
+    'gemini': 'Gemini',
 }
 AGENT_BINS = {
     'agy': 'agy',
     'codex': 'codex',
     'claude': 'claude',
+    'opencode': 'opencode',
+    'gemini': 'gemini',
 }
 
 def parse_skill_md(skill_dir):
@@ -144,19 +153,24 @@ def list_subdirs(base_dir, skip_hidden=True):
     return out
 
 def scan_all_skills():
+    env_path = os.path.expanduser('~/.local/bin') + ':' + os.path.expanduser('~/.npm-global/bin') + ':' + os.path.expanduser('~/.bun/bin') + ':/usr/local/bin:' + os.environ.get('PATH', '')
+    enabled_set = set(PAYLOAD.get('enabledAgents') or []) if PAYLOAD.get('enabledAgents') else None
     agents_info = []
-    for aid in ('agy', 'codex', 'claude'):
+    for aid in ALL_AGENT_IDS:
         adir = AGENT_DIRS[aid]
-        installed = shutil.which(AGENT_BINS[aid]) is not None
+        installed = shutil.which(AGENT_BINS[aid], path=env_path) is not None
         if not installed and aid == 'agy':
             installed = os.path.isfile(os.path.join(HOME, '.local', 'bin', 'agy'))
-        agents_info.append({
-            'id': aid,
-            'label': AGENT_LABELS[aid],
-            'dir': adir,
-            'installed': installed,
-            'dirExists': os.path.isdir(adir),
-        })
+        dir_exists = os.path.isdir(adir)
+        # Keep core agents (agy/codex/claude) or any agent that is installed, enabled, or already has a skills dir
+        if aid in ('agy', 'codex', 'claude') or installed or dir_exists or (enabled_set and aid in enabled_set):
+            agents_info.append({
+                'id': aid,
+                'label': AGENT_LABELS[aid],
+                'dir': adir,
+                'installed': installed,
+                'dirExists': dir_exists,
+            })
 
     # Collect custom/hub/plugin skills by folder name
     records = {}
@@ -175,9 +189,8 @@ def scan_all_skills():
                 'isSystem': False,
                 'syncable': True,
                 'presence': {
-                    'agy': {'linked': False, 'mode': None, 'path': None, 'broken': False, 'target': None},
-                    'codex': {'linked': False, 'mode': None, 'path': None, 'broken': False, 'target': None},
-                    'claude': {'linked': False, 'mode': None, 'path': None, 'broken': False, 'target': None},
+                    aid: {'linked': False, 'mode': None, 'path': None, 'broken': False, 'target': None}
+                    for aid in ALL_AGENT_IDS
                 },
             }
         return records[name]
@@ -232,7 +245,7 @@ def scan_all_skills():
                 }
 
     # 3. Each agent global skills dir
-    for aid in ('agy', 'codex', 'claude'):
+    for aid in ALL_AGENT_IDS:
         adir = AGENT_DIRS[aid]
         for name, full, is_link, exists, is_dir in list_subdirs(adir, skip_hidden=True):
             if is_link and not exists:
@@ -438,7 +451,7 @@ for rec in snapshot['skills']:
         if not os.path.exists(hub_target) and not os.path.islink(hub_target):
             shutil.move(canonical, hub_target)
             # Replace original agent path with symlink back to hub
-            for aid in ('agy', 'codex', 'claude'):
+            for aid in ALL_AGENT_IDS:
                 p = rec['presence'][aid]
                 if p.get('mode') == 'dir' and p.get('path') == canonical:
                     os.symlink(hub_target, canonical)
@@ -516,7 +529,7 @@ if enabled:
             hub_target = os.path.join(HUB_DIR, name)
             if not os.path.exists(hub_target) and not os.path.islink(hub_target):
                 shutil.move(canonical, hub_target)
-                for other_id in ('agy', 'codex', 'claude'):
+                for other_id in ALL_AGENT_IDS:
                     op = rec['presence'][other_id]
                     if op.get('mode') == 'dir' and op.get('path') == canonical:
                         os.symlink(hub_target, canonical)
@@ -600,7 +613,7 @@ if rec['sourceKind'] in ('plugin', 'workspace'):
     raise SystemExit('本地项目目录或插件内置 Skill 不可直接删除，可单独关闭各 Agent 的软链接')
 
 # 1. Remove symlinks in agent dirs (and real dir if it was agent-only)
-for aid in ('agy', 'codex', 'claude'):
+for aid in ALL_AGENT_IDS:
     dest = os.path.join(AGENT_DIRS[aid], name)
     if os.path.islink(dest):
         os.unlink(dest)

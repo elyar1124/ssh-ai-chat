@@ -1,36 +1,48 @@
 # SSH AI Chat
 
-A mobile-first **AI Chat + SSH Remote Control PWA** designed for iPhone and mobile browsers. Interact with **Codex CLI**, **Antigravity CLI (`agy`)**, and **Shell** running on remote SSH hosts (such as InstaBox, Linux servers, or your own Mac/PC) with a native ChatGPT/Claude-style mobile experience.
+A mobile-first **Multi-Agent AI Chat + SSH Remote Control PWA** designed for iPhone and mobile browsers. Drive **Antigravity (`agy`)**, **Codex CLI (`codex`)**, **Claude Code (`claude`)**, **OpenCode (`opencode`)**, **Gemini CLI (`gemini`)**, and **Shell** on local or remote SSH hosts (InstaBox, Linux servers, or your own Mac/PC) with a studio-grade mobile experience.
 
-专为手机端（iPhone / Android PWA）打造的 **AI 对话 + SSH 远程终端工具**，让你像使用原生 AI 聊天软件一样，通过 SSH 驱动远端主机上的 **Codex CLI**、**Antigravity CLI (`agy`)** 与 **Shell**。
+专为手机端（iPhone / Android PWA）打造的 **多 Agent AI 对话 + SSH 远程控制台**，支持自动扫描并灵活接入远端/本机上的 **Antigravity (`agy`)**、**Codex CLI**、**Claude Code**、**OpenCode**、**Gemini CLI** 与 **Shell**，并支持跨 Agent 上下文接力与 Skills 统一同步。
 
 ---
 
 ## Features / 核心特性
 
-* **Mobile-Native AI Chat UX（类 ChatGPT 手机端交互）**
-  * Streaming responses, Markdown/table rendering, one-tap code copy, collapsible Thinking blocks & Tool/Shell execution cards, and one-tap Stop/Abort.
-  * Light & dark themes, iOS safe-area & dynamic viewport (`100dvh`) support, PWA installable via Safari **"Add to Home Screen"**.
-* **Multi-Host SSH Manager（多主机 SSH 连接管理）**
-  * One-click paste parsing for SSH commands (e.g. `ssh -p 2222 ibssh_xxx@ssh.instabox.sh`).
-  * Supports **SSH Token (passwordless)**, **Password**, **SSH Private Key**, and **Local Host** mode.
-  * Built-in connection probe that checks latency and detects installed `codex` / `agy` binaries.
-* **Model & Reasoning Effort Picker（模型与推理强度选择）**
-  * Dynamically fetches available models from the target host (`~/.codex/models_cache.json` + `agy models`).
-  * Per-conversation model and reasoning effort (`low` / `medium` / `high` / `xhigh` / `max` / `ultra`) switching.
+* **Multi-Agent Auto-Detection & Dynamic Switching（多 Agent 自动扫描与按主机动态接入）**
+  * Built-in adapters for **Antigravity (`agy`)**, **Codex**, **Claude Code**, **OpenCode**, **Gemini CLI**, and **Shell**.
+  * **Interactive Setup Wizard** (`./install.sh` / `npm run setup`): scans installed CLI agents & versions on your machine and lets you pick which ones to enable.
+  * **Per-Host Agent Configuration**: automatically probes each SSH host on connection and lets you toggle enabled agents per host right from the UI.
+* **Cross-Agent Session Handoff（跨 Agent 无缝上下文接力）**
+  * Switch freely between any enabled AI agents (e.g., Antigravity ↔ Codex ↔ Claude Code ↔ OpenCode) inside the same conversation.
+  * Automatically tracks each agent's native session ID and performs **full or incremental delta context handoff** so you never lose context.
+* **Prompt Queue, Mid-Turn Steer & 3-Tier Permissions（排队追问、中途引导与三档权限）**
+  * Queue follow-up prompts while an agent is running (auto-dispatches on completion; edit/reorder/run-next anytime).
+  * **Mid-Turn Steer（中途引导）**: immediately interrupt an in-flight turn and redirect the agent without losing context.
+  * **3-Tier Permission Modes**: switch per conversation between **只读规划 (Plan)**, **沙箱编辑 (Safe)**, and **全自动 (Full)**, mapped to each CLI's native flags.
+* **Cross-Agent Skills Sync & Manager（跨 Agent Skills 统一同步管理）**
+  * Uses `~/.agents/skills` as a single source of truth and symlinks skills across **Antigravity**, **Codex**, **Claude Code**, **OpenCode**, and **Gemini CLI**.
+  * Automatically discovers hub skills, Antigravity plugin skills, and local workspace/project skills (`SKILL.md`).
+  * Supports one-tap **Sync All**, per-agent symlink toggling, mobile `SKILL.md` preview, and direct **GitHub repository Skill installation**.
+* **Project Folder Grouping & Long-Press Drag Reordering（项目文件夹分组与长按拖拽排序）**
+  * Organizes conversations by project directory (like Codex / Antigravity Desktop) with one-tap remote Git repository scanning.
+  * Supports touch & mouse **long-press drag reordering** within folders, moving conversations across project folders, and reordering project groups.
+  * Live **Inbox Status Indicators** (`running` / `done` / `error` / `paused_queue`) across conversations.
+* **Obsidian & Alabaster Studio Mobile UI（Obsidian & Alabaster 移动端 PWA 界面）**
+  * Streaming responses, Markdown/table rendering, one-tap code copy, collapsible Thinking blocks & Tool/Shell execution cards, and unified floating Command Dock.
+  * Dark (Obsidian) & Light (Alabaster) themes, iOS Home Screen PWA standalone viewport & Dynamic Island safe-area optimization.
+* **Model & Reasoning Effort Picker（动态模型与推理强度选择）**
+  * Dynamically fetches available models from the target host (`codex`, `agy models`, `claude`, `opencode models`, `gemini`) with per-agent model & reasoning effort memory.
 * **Usage & Quota Dashboard（用量与配额面板）**
   * Displays Codex account 5-hour & 7-day quota bars, reset countdowns, context window utilization, and cache hit rates.
   * Aggregates Antigravity CLI token usage across sessions (24h, all-time, and per-model breakdown).
 * **Bidirectional File & Image Transfer（双向图片与文档传输）**
-  * Upload photos, screenshots, or arbitrary documents (up to 50MB) over SFTP/local directly from the chat composer (`+` button) or clipboard paste.
-  * Images are natively attached to Codex via `-i <file>`.
-  * **Auto-detected output download cards**: newly created/modified documents (`.docx`, `.pdf`, `.md`, images, etc.) automatically appear below AI replies with one-tap preview & download (UTF-8 filename safe).
+  * Upload photos, screenshots, or arbitrary files (up to 50MB) over SFTP/local directly from the chat composer (`+` button) or clipboard paste.
+  * Images/files are natively attached where supported (`codex -i`, `opencode -f`), and newly created/modified output files automatically appear as one-tap preview & download cards.
   * Built-in remote **File Manager** tab (`对话 | 文件 | 终端`).
 * **Computer CLI Session Sync & Resume（电脑端会话一键同步与续聊）**
-  * Scans existing **Codex CLI / Desktop** (`~/.codex/sessions`) and **Antigravity CLI** (`~/.gemini/antigravity-cli/brain`) sessions on the host.
-  * Import full history and seamlessly resume the exact same `thread_id` / `conversation_id` from your phone.
-* **One-Tap Interactive SSH Terminal（内置交互式终端）**
-  * Full `xterm.js` PTY terminal with mobile shortcut keys (`Esc`, `Tab`, `Ctrl+C`, `Ctrl+D`, arrow keys, font zoom `A-`/`A+`).
+  * Scans existing **Codex CLI / Desktop** (`~/.codex/sessions`) and **Antigravity CLI** (`~/.gemini/antigravity-cli/brain`) sessions on the host and resumes them from your phone.
+* **Interactive SSH Terminal & Remote Desktop（内置交互式终端与远程桌面）**
+  * Full `xterm.js` PTY terminal with mobile shortcut keys (`Esc`, `Tab`, `Ctrl+C`, `Ctrl+D`, arrow keys, font zoom) and optional noVNC remote desktop (`/desktop`).
 * **Zero External CDN & Password Protection**
   * All frontend libraries are bundled and served locally; optional `APP_PASSWORD` cookie authentication protects public deployments.
 
@@ -39,11 +51,38 @@ A mobile-first **AI Chat + SSH Remote Control PWA** designed for iPhone and mobi
 ## Quick Start / 快速开始
 
 ### Requirements
-* Node.js `>= 20`
-* Python 3 on target hosts (used for fast model/usage/session metadata probing)
-* Optional: `codex` and/or `agy` installed on your local or remote SSH hosts
+* Node.js `>= 18` (recommended `>= 20`)
+* Python 3 on target hosts (used for fast agent/model/usage/skills/project probing)
+* One or more supported CLI agents installed on your local or remote SSH hosts (`agy`, `codex`, `claude`, `opencode`, `gemini`)
 
-### Install & Run
+### Option 1: One-Command Install & Agent Scan Wizard (Recommended / 推荐)
+
+```bash
+git clone https://github.com/elyar1124/ssh-ai-chat.git
+cd ssh-ai-chat
+./install.sh
+```
+
+The interactive wizard will:
+1. Install production dependencies (`npm install --omit=dev`).
+2. Scan your machine for all supported CLI agents (`agy`, `codex`, `claude`, `opencode`, `gemini`, `shell`) and show their detected versions.
+3. Let you choose which agents to enable by default, configure `PORT` and `APP_PASSWORD`, and write `.env`.
+4. Optionally register and start the `ssh-ai-chat.service` systemd daemon on Linux.
+
+You can also re-run the scanner anytime:
+
+```bash
+# Interactive setup
+npm run setup
+
+# Read-only scan to see detected agents on this machine
+node scripts/setup.mjs --scan
+
+# Non-interactive setup enabling all detected agents
+node scripts/setup.mjs --yes
+```
+
+### Option 2: Manual Setup / 手动配置
 
 ```bash
 git clone https://github.com/elyar1124/ssh-ai-chat.git
@@ -52,10 +91,10 @@ npm install
 
 # Copy and edit environment variables
 cp .env.example .env
-# Edit .env and set a strong APP_PASSWORD
+# Edit .env: set APP_PASSWORD and optional ENABLED_AGENTS (e.g. agy,codex,claude,opencode,shell)
 
 # Start server
-PORT=3456 APP_PASSWORD=your-strong-password npm start
+npm start
 ```
 
 Open `http://localhost:3456` in your browser (or your LAN/Tailscale/HTTPS URL on iPhone Safari, then tap **Share → Add to Home Screen**).
@@ -65,17 +104,20 @@ Open `http://localhost:3456` in your browser (or your LAN/Tailscale/HTTPS URL on
 ## Deployment Tips / 公网部署建议
 
 ### 1. Run as a `systemd` Service (Linux)
+Running `./install.sh` as `root` can create this automatically, or configure `/etc/systemd/system/ssh-ai-chat.service` manually:
+
 ```ini
 [Unit]
 Description=SSH AI Chat Mobile PWA Server
-After=network.target
+After=network-online.target
+Wants=network-online.target
 
 [Service]
 Type=simple
 User=root
 Environment=HOME=/root
 WorkingDirectory=/path/to/ssh-ai-chat
-EnvironmentFile=/path/to/ssh-ai-chat/.env
+EnvironmentFile=-/path/to/ssh-ai-chat/.env
 ExecStart=/usr/local/bin/node /path/to/ssh-ai-chat/server/index.js
 Restart=always
 RestartSec=3

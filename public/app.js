@@ -5,6 +5,14 @@
   // ---- App State ----
   const state = {
     hosts: [],
+    agentRegistry: [
+      { id: 'agy', name: 'Antigravity', shortName: 'AGY', isAi: true, supportsModel: true, supportsEffort: true, accent: 'accent', defaultEfforts: ['low', 'medium', 'high', 'max'] },
+      { id: 'codex', name: 'Codex', shortName: 'Codex', isAi: true, supportsModel: true, supportsEffort: true, accent: 'emerald', defaultEfforts: ['low', 'medium', 'high', 'xhigh'] },
+      { id: 'claude', name: 'Claude Code', shortName: 'Claude', isAi: true, supportsModel: true, supportsEffort: true, accent: 'amber', defaultEfforts: ['low', 'medium', 'high', 'max'] },
+      { id: 'opencode', name: 'OpenCode', shortName: 'OpenCode', isAi: true, supportsModel: true, supportsEffort: true, accent: 'sky', defaultEfforts: ['low', 'medium', 'high', 'max'] },
+      { id: 'gemini', name: 'Gemini CLI', shortName: 'Gemini', isAi: true, supportsModel: true, supportsEffort: false, accent: 'accent', defaultEfforts: [] },
+      { id: 'shell', name: 'Shell', shortName: 'Shell', isAi: false, supportsModel: false, supportsEffort: false, accent: 'neutral', defaultEfforts: [] }
+    ],
     conversations: [],
     selectedHostId: localStorage.getItem('ssh_ai_host') || null,
     selectedConvId: localStorage.getItem('ssh_ai_conv') || null,
@@ -76,16 +84,56 @@
     clock: '<svg class="ic ic-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>',
     codex: '<svg class="ic ic-sm" viewBox="0 0 24 24"><polygon points="12 2 20 7 20 17 12 22 4 17 4 7 12 2"/><circle cx="12" cy="12" r="2.5"/></svg>',
     agy: '<svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M12 3l2.1 6.2L20 11.3l-5.9 2.1L12 19.6l-2.1-6.2L4 11.3l5.9-2.1z"/></svg>',
+    claude: '<svg class="ic ic-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg>',
+    opencode: '<svg class="ic ic-sm" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/><line x1="14" y1="4" x2="10" y2="20"/></svg>',
+    gemini: '<svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M12 2C12 7.5 16.5 12 22 12C16.5 12 12 16.5 12 22C12 16.5 7.5 12 2 12C7.5 12 12 7.5 12 2Z"/></svg>',
     shell: '<svg class="ic ic-sm" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>',
     eye: '<svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>',
     shield: '<svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
     zap: '<svg class="ic ic-sm" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>'
   };
 
+  function getAgentDef(agent) {
+    return state.agentRegistry.find((a) => a.id === agent) || null;
+  }
+
+  function agentLabelOf(agent) {
+    return getAgentDef(agent)?.name || String(agent || 'Codex');
+  }
+
+  function agentShortLabel(agent) {
+    return getAgentDef(agent)?.shortName || agentLabelOf(agent);
+  }
+
+  function agentColorVar(agent) {
+    const accent = getAgentDef(agent)?.accent;
+    if (accent === 'accent') return 'var(--accent)';
+    if (accent === 'emerald') return 'var(--emerald)';
+    if (accent === 'amber') return 'var(--amber)';
+    if (accent === 'sky') return 'var(--sky)';
+    return 'var(--text-secondary)';
+  }
+
   function agentIconSvg(agent) {
-    if (agent === 'agy') return SVG.agy;
-    if (agent === 'shell') return SVG.shell;
+    if (SVG[agent]) return SVG[agent];
     return SVG.codex;
+  }
+
+  function getHostEnabledAgents(host = null) {
+    const h = host || getSelectedHost();
+    const validIds = state.agentRegistry.map((a) => a.id);
+    if (h && Array.isArray(h.enabledAgents) && h.enabledAgents.length > 0) {
+      const list = h.enabledAgents.filter((id) => validIds.includes(id));
+      if (list.length > 0) return list;
+    }
+    if (h && h.detectedAgents && typeof h.detectedAgents === 'object') {
+      const detected = validIds.filter((id) => h.detectedAgents[id]?.installed);
+      if (detected.length > 0) {
+        if (!detected.includes('shell')) detected.push('shell');
+        return detected;
+      }
+    }
+    return ['agy', 'codex', 'shell'];
   }
 
   // ---- Theme ----
@@ -562,6 +610,19 @@
     } else if (state.activeTab === 'terminal') {
       reconnectTerminal();
     }
+
+    // Auto-probe installed CLI agents on first selection if never probed yet
+    if (host && !host.detectedAgents) {
+      api(`/api/hosts/${encodeURIComponent(host.id)}/probe-agents`, {
+        method: 'POST',
+        body: { autoInitEnabled: true }
+      }).then(({ host: updatedHost }) => {
+        if (!updatedHost) return;
+        const idx = state.hosts.findIndex((h) => h.id === updatedHost.id);
+        if (idx !== -1) state.hosts[idx] = updatedHost;
+        renderComposerMeta();
+      }).catch(() => {});
+    }
   }
 
   // ---- Conversations Rendering & Management ----
@@ -732,7 +793,7 @@
 
   function buildConvItemElement(c, showCwdInSub, host) {
     const active = c.id === state.selectedConvId;
-    const agentLabel = c.agent === 'agy' ? 'Antigravity' : c.agent === 'shell' ? 'Shell' : 'Codex';
+    const agentLabel = agentLabelOf(c.agent);
     const inboxState = computeConvInboxState(c);
     const qCount = Number(c.queueCount) || 0;
 
@@ -1530,14 +1591,10 @@
     const agentModelEl = $('agent-chip-model');
     if (agentIconEl) {
       agentIconEl.innerHTML = agentIconSvg(agent);
-      agentIconEl.style.color = agent === 'agy'
-        ? 'var(--accent)'
-        : agent === 'shell'
-          ? 'var(--text-secondary)'
-          : 'var(--emerald)';
+      agentIconEl.style.color = agentColorVar(agent);
     }
     if (agentNameEl) {
-      agentNameEl.textContent = agent === 'agy' ? 'Antigravity' : agent === 'shell' ? 'Shell' : 'Codex';
+      agentNameEl.textContent = agentLabelOf(agent);
     }
 
     const permPill = $('btn-perm-pill');
@@ -1548,16 +1605,16 @@
       const m = conv?.options?.model || '';
       const eff = conv?.options?.effort || '';
       const hostCatalog = state.hostModels[conv?.hostId || state.selectedHostId];
+      const agentCatalog = hostCatalog?.[agent];
       let label = m;
       if (!label) {
-        if (agent === 'codex' && hostCatalog?.codex?.defaultModel) {
-          label = hostCatalog.codex.defaultModel;
+        if (agentCatalog?.defaultModel) {
+          label = agentCatalog.defaultModel;
         } else {
           label = '默认';
         }
-      } else if (hostCatalog) {
-        const list = agent === 'agy' ? hostCatalog.agy?.models : hostCatalog.codex?.models;
-        const found = (list || []).find((x) => x.id === m);
+      } else if (agentCatalog?.models) {
+        const found = (agentCatalog.models || []).find((x) => x.id === m);
         if (found?.name) label = found.name;
       }
       if (agentModelEl) {
@@ -1585,24 +1642,17 @@
       input.placeholder = state.runningSendMode === 'steer'
         ? '输入引导指令，发送后将立即中止当前轮并转向...'
         : '当前执行中，输入内容可加入追问队列...';
-    } else if (agent === 'codex') {
-      if (handoff?.needed && handoff.mode === 'incremental') {
-        input.placeholder = '给 Codex 发指令（将续接原会话并同步中间记录）...';
-      } else if (handoff?.needed) {
-        input.placeholder = '给 Codex 发指令（将自动接力前文上下文）...';
-      } else {
-        input.placeholder = '给 Codex 发指令，或点 + 上传图片/文件...';
-      }
-    } else if (agent === 'agy') {
-      if (handoff?.needed && handoff.mode === 'incremental') {
-        input.placeholder = '给 Antigravity 发指令（将续接原会话并同步中间记录）...';
-      } else if (handoff?.needed) {
-        input.placeholder = '给 Antigravity 发指令（将自动接力前文上下文）...';
-      } else {
-        input.placeholder = '给 Antigravity 发指令，或点 + 上传图片/文件...';
-      }
-    } else {
+    } else if (agent === 'shell') {
       input.placeholder = '输入要在远端执行的 Shell 命令...';
+    } else {
+      const lbl = agentLabelOf(agent);
+      if (handoff?.needed && handoff.mode === 'incremental') {
+        input.placeholder = `给 ${lbl} 发指令（将续接原会话并同步中间记录）...`;
+      } else if (handoff?.needed) {
+        input.placeholder = `给 ${lbl} 发指令（将自动接力前文上下文）...`;
+      } else {
+        input.placeholder = `给 ${lbl} 发指令，或点 + 上传图片/文件...`;
+      }
     }
   }
 
@@ -1619,7 +1669,7 @@
     renderMessages(false);
     refreshConversations();
 
-    const agentLabel = nextAgent === 'agy' ? 'Antigravity' : nextAgent === 'shell' ? 'Shell 模式' : 'Codex';
+    const agentLabel = nextAgent === 'shell' ? 'Shell 模式' : agentLabelOf(nextAgent);
     if (handoffState?.needed && handoffState.mode === 'incremental') {
       showToast(`已切回 ${agentLabel}（将续接原会话并同步中间记录）`);
     } else if (handoffState?.needed && handoffState.mode === 'full') {
@@ -1631,20 +1681,44 @@
     }
   }
 
-  document.querySelectorAll('.agent-seg-item').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const nextAgent = btn.dataset.agent;
-      await switchConversationAgent(nextAgent);
-      const hostId = state.activeConv?.hostId || state.selectedHostId;
-      renderModelPickerBody(state.hostModels[hostId] || null);
-      if (nextAgent !== 'shell' && hostId && !state.hostModels[hostId]) {
-        try {
-          const catalog = await ensureHostModels(hostId, false);
-          renderModelPickerBody(catalog);
-        } catch {}
-      }
+  function renderAgentSegGrid() {
+    const grid = $('agent-seg-grid');
+    if (!grid) return;
+    const conv = state.activeConv;
+    const currentAgent = conv?.agent || 'codex';
+    const host = state.hosts.find((h) => h.id === (conv?.hostId || state.selectedHostId)) || getSelectedHost();
+    const enabled = getHostEnabledAgents(host).slice();
+    if (currentAgent && !enabled.includes(currentAgent)) {
+      enabled.unshift(currentAgent);
+    }
+
+    grid.innerHTML = enabled.map((id) => {
+      const def = getAgentDef(id);
+      const label = def?.shortName || agentLabelOf(id);
+      const active = id === currentAgent;
+      return `
+        <button type="button" class="agent-seg-item ${active ? 'active' : ''}" data-agent="${escapeHtml(id)}">
+          <span style="display:inline-flex;color:${agentColorVar(id)}">${agentIconSvg(id)}</span>
+          <span>${escapeHtml(label)}</span>
+        </button>
+      `;
+    }).join('');
+
+    grid.querySelectorAll('.agent-seg-item').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const nextAgent = btn.dataset.agent;
+        await switchConversationAgent(nextAgent);
+        const hostId = state.activeConv?.hostId || state.selectedHostId;
+        renderModelPickerBody(state.hostModels[hostId] || null);
+        if (nextAgent !== 'shell' && hostId && !state.hostModels[hostId]) {
+          try {
+            const catalog = await ensureHostModels(hostId, false);
+            renderModelPickerBody(catalog);
+          } catch {}
+        }
+      });
     });
-  });
+  }
 
   // ---- Chat Attachment Uploads ----
   function renderPendingAttachments() {
@@ -1951,7 +2025,6 @@
     container.innerHTML = '';
     const fallbackAgent = conv.agent || 'codex';
     const hostId = conv.hostId;
-    const agentLabelOf = (a) => (a === 'agy' ? 'Antigravity' : a === 'shell' ? 'Shell' : 'Codex');
 
     for (const msg of conv.messages) {
       const row = document.createElement('div');
@@ -1988,9 +2061,8 @@
 
   function buildHandoffBadgeHtml(handoff) {
     if (!handoff) return '';
-    const nameMap = { codex: 'Codex', agy: 'Antigravity', shell: 'Shell' };
     const fromText = Array.isArray(handoff.fromAgents) && handoff.fromAgents.length
-      ? handoff.fromAgents.map((a) => nameMap[a] || a).join(' / ')
+      ? handoff.fromAgents.map((a) => agentLabelOf(a)).join(' / ')
       : '前文';
     const prefix = handoff.mode === 'incremental' ? '增量接力自' : '接力自';
     const count = handoff.messageCount ? `（已交接 ${handoff.messageCount} 条记录）` : '';
@@ -2679,6 +2751,54 @@
   $('host-type').addEventListener('change', syncHostFormVisibility);
   $('host-auth-type').addEventListener('change', syncHostFormVisibility);
 
+  let hostModalDetectedAgents = null;
+  let hostModalSelectedAgents = new Set(['agy', 'codex', 'shell']);
+
+  function renderHostAgentChecklist() {
+    const box = $('host-agents-checklist');
+    if (!box) return;
+    const detected = hostModalDetectedAgents || {};
+    box.innerHTML = state.agentRegistry.map((a) => {
+      const info = detected[a.id];
+      const checked = hostModalSelectedAgents.has(a.id);
+      const installed = a.id === 'shell' ? true : Boolean(info?.installed);
+      const statusText = a.id === 'shell'
+        ? '内置 Bash'
+        : info
+          ? (installed ? `✓ ${info.version || '已安装'}` : '未检测到')
+          : '点“扫描本主机”探测';
+      return `
+        <label class="host-agent-card ${checked ? 'checked' : ''}" data-host-agent-card="${escapeHtml(a.id)}">
+          <input type="checkbox" value="${escapeHtml(a.id)}" ${checked ? 'checked' : ''} />
+          <div class="host-agent-card-main">
+            <div class="host-agent-card-top">
+              <span style="display:inline-flex;color:${agentColorVar(a.id)}">${agentIconSvg(a.id)}</span>
+              <span>${escapeHtml(a.name)}</span>
+            </div>
+            <div class="host-agent-card-sub ${installed && info ? 'installed' : ''}" title="${escapeHtml(info?.path || statusText)}">${escapeHtml(statusText)}</div>
+          </div>
+        </label>
+      `;
+    }).join('');
+
+    box.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
+      cb.addEventListener('change', () => {
+        const id = cb.value;
+        if (cb.checked) {
+          hostModalSelectedAgents.add(id);
+        } else {
+          if (hostModalSelectedAgents.size <= 1) {
+            cb.checked = true;
+            showToast('至少保留一个可用 Agent');
+            return;
+          }
+          hostModalSelectedAgents.delete(id);
+        }
+        cb.closest('.host-agent-card')?.classList.toggle('checked', cb.checked);
+      });
+    });
+  }
+
   function openHostModal(host = null) {
     $('host-modal-title').textContent = host ? '编辑主机' : '添加 SSH 主机';
     $('host-id').value = host?.id || '';
@@ -2696,6 +2816,9 @@
     $('ssh-paste-input').value = '';
     $('host-test-result').classList.add('hidden');
     $('btn-delete-host').classList.toggle('hidden', !host || state.hosts.length <= 1);
+    hostModalDetectedAgents = host?.detectedAgents ? { ...host.detectedAgents } : null;
+    hostModalSelectedAgents = new Set(host ? getHostEnabledAgents(host) : ['agy', 'codex', 'claude', 'shell']);
+    renderHostAgentChecklist();
     syncHostFormVisibility();
     $('host-modal').classList.remove('hidden');
   }
@@ -2744,14 +2867,16 @@
       privateKeyPath: $('host-key-path').value.trim(),
       privateKey: $('host-key-text').value,
       passphrase: $('host-passphrase').value,
-      defaultCwd: $('host-cwd').value.trim() || '~'
+      defaultCwd: $('host-cwd').value.trim() || '~',
+      enabledAgents: Array.from(hostModalSelectedAgents),
+      detectedAgents: hostModalDetectedAgents || undefined
     };
   }
 
-  $('btn-test-host').addEventListener('click', async () => {
+  async function runHostProbeAndUpdateUI({ autoSelectDetected = false } = {}) {
     const box = $('host-test-result');
     box.className = 'test-result';
-    box.textContent = '正在测试连接并检测 Codex / Antigravity CLI...';
+    box.textContent = '正在连接主机并扫描已安装的 AI Agent...';
     box.classList.remove('hidden');
 
     try {
@@ -2759,17 +2884,38 @@
         method: 'POST',
         body: collectHostFormData()
       });
+      if (result.agents) {
+        hostModalDetectedAgents = result.agents;
+        if (autoSelectDetected || !$('host-id').value) {
+          const foundIds = state.agentRegistry
+            .filter((a) => a.id === 'shell' || result.agents[a.id]?.installed)
+            .map((a) => a.id);
+          if (foundIds.length > 0) {
+            hostModalSelectedAgents = new Set(foundIds);
+          }
+        }
+        renderHostAgentChecklist();
+      }
+      const lines = [
+        `✅ 连接成功 (${result.latencyMs}ms) · ${result.uname || 'Linux'}`
+      ];
+      for (const a of state.agentRegistry) {
+        if (!a.isAi) continue;
+        const info = result.agents?.[a.id];
+        lines.push(
+          `${a.name}：${info?.installed ? `✓ 已安装${info.version ? ` (${info.version})` : ''}` : '未检测到'}`
+        );
+      }
       box.className = 'test-result ok';
-      box.textContent =
-        `✅ 连接成功 (${result.latencyMs}ms)\n` +
-        `系统：${result.uname || 'Linux'}\n` +
-        `Codex CLI：${result.hasCodex ? '已安装 (' + result.codexPath + ')' : '未检测到'}\n` +
-        `Antigravity CLI：${result.hasAgy ? '已安装 (' + result.agyPath + ')' : '未检测到'}`;
+      box.textContent = lines.join('\n');
     } catch (err) {
       box.className = 'test-result err';
       box.textContent = `❌ 连接失败：${err.message}`;
     }
-  });
+  }
+
+  $('btn-test-host').addEventListener('click', () => runHostProbeAndUpdateUI({ autoSelectDetected: false }));
+  $('btn-probe-host-agents')?.addEventListener('click', () => runHostProbeAndUpdateUI({ autoSelectDetected: true }));
 
   $('host-form').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -2825,9 +2971,7 @@
     const currentModel = conv.options?.model || '';
     const currentEffort = conv.options?.effort || '';
 
-    document.querySelectorAll('.agent-seg-item').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.agent === agent);
-    });
+    renderAgentSegGrid();
 
     const isShell = agent === 'shell';
     $('agent-model-panel')?.classList.toggle('hidden', isShell);
@@ -2837,51 +2981,62 @@
 
     $('custom-model-input').value = currentModel;
 
-    const list = agent === 'agy'
-      ? (catalog?.agy?.models || [])
-      : (catalog?.codex?.models || []);
-    const defaultModelHint = agent === 'codex'
-      ? (catalog?.codex?.defaultModel || '主机 config.toml 默认')
-      : 'Antigravity CLI 默认';
+    const agentDef = getAgentDef(agent);
+    const agentCatalog = catalog?.[agent] || {};
+    const list = Array.isArray(agentCatalog.models) ? agentCatalog.models : [];
+    const defaultModelHint = agentCatalog.defaultModel
+      ? agentCatalog.defaultModel
+      : `${agentLabelOf(agent)} 默认`;
 
     // Determine supported reasoning efforts
-    let effortChoices = agent === 'agy'
-      ? ['low', 'medium', 'high', 'xhigh', 'max']
-      : ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
-
+    let effortChoices = Array.isArray(agentDef?.defaultEfforts) ? agentDef.defaultEfforts : [];
     if (agent === 'codex') {
-      const targetId = currentModel || catalog?.codex?.defaultModel;
+      effortChoices = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+      const targetId = currentModel || agentCatalog.defaultModel;
       const found = list.find((m) => m.id === targetId);
+      if (found && Array.isArray(found.efforts) && found.efforts.length > 0) {
+        effortChoices = found.efforts;
+      }
+    } else if (agent === 'agy') {
+      effortChoices = ['low', 'medium', 'high', 'xhigh', 'max'];
+    } else if (list.length > 0) {
+      const found = list.find((m) => m.id === currentModel);
       if (found && Array.isArray(found.efforts) && found.efforts.length > 0) {
         effortChoices = found.efforts;
       }
     }
 
-    const effortWrap = $('effort-pills');
-    const defaultEffortLabel = agent === 'codex' && catalog?.codex?.defaultEffort
-      ? `默认 (${catalog.codex.defaultEffort})`
-      : '默认';
+    const effortSection = $('effort-section');
+    const showEffort = effortChoices.length > 0;
+    effortSection?.classList.toggle('hidden', !showEffort);
 
-    effortWrap.innerHTML = [
-      `<button type="button" class="effort-pill ${!currentEffort ? 'active' : ''}" data-effort="">${escapeHtml(defaultEffortLabel)}</button>`,
-      ...effortChoices.map(
-        (ef) => `<button type="button" class="effort-pill ${currentEffort === ef ? 'active' : ''}" data-effort="${escapeHtml(ef)}">${escapeHtml(ef)}</button>`
-      )
-    ].join('');
+    if (showEffort) {
+      const effortWrap = $('effort-pills');
+      const defaultEffortLabel = agent === 'codex' && catalog?.codex?.defaultEffort
+        ? `默认 (${catalog.codex.defaultEffort})`
+        : '默认';
 
-    effortWrap.querySelectorAll('.effort-pill').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const nextEffort = btn.dataset.effort;
-        const { conversation } = await api(`/api/conversations/${conv.id}`, {
-          method: 'PATCH',
-          body: { options: { effort: nextEffort } }
+      effortWrap.innerHTML = [
+        `<button type="button" class="effort-pill ${!currentEffort ? 'active' : ''}" data-effort="">${escapeHtml(defaultEffortLabel)}</button>`,
+        ...effortChoices.map(
+          (ef) => `<button type="button" class="effort-pill ${currentEffort === ef ? 'active' : ''}" data-effort="${escapeHtml(ef)}">${escapeHtml(ef)}</button>`
+        )
+      ].join('');
+
+      effortWrap.querySelectorAll('.effort-pill').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const nextEffort = btn.dataset.effort;
+          const { conversation } = await api(`/api/conversations/${conv.id}`, {
+            method: 'PATCH',
+            body: { options: { effort: nextEffort } }
+          });
+          state.activeConv = conversation;
+          renderComposerMeta();
+          renderModelPickerBody(catalog);
+          showToast(nextEffort ? `推理强度已设为 ${nextEffort}` : '已恢复默认推理强度');
         });
-        state.activeConv = conversation;
-        renderComposerMeta();
-        renderModelPickerBody(catalog);
-        showToast(nextEffort ? `推理强度已设为 ${nextEffort}` : '已恢复默认推理强度');
       });
-    });
+    }
 
     // Render model cards
     const listEl = $('model-list');
@@ -2951,6 +3106,12 @@
 
   $('btn-model-pill').addEventListener('click', () => openModelPicker(false));
   $('btn-refresh-models').addEventListener('click', () => openModelPicker(true));
+  $('btn-manage-host-agents')?.addEventListener('click', () => {
+    const host = getSelectedHost();
+    if (!host) return;
+    $('model-modal').classList.add('hidden');
+    openHostModal(host);
+  });
   $('btn-apply-custom-model').addEventListener('click', async () => {
     if (!state.activeConv) return;
     const nextModel = $('custom-model-input').value.trim();
@@ -3372,7 +3533,7 @@
     busy: false
   };
 
-  const SKILL_AGENT_SHORT = { agy: 'AGY', codex: 'Codex', claude: 'Claude' };
+  const SKILL_AGENT_SHORT = { agy: 'AGY', codex: 'Codex', claude: 'Claude', opencode: 'OpenCode', gemini: 'Gemini' };
 
   function getActiveSkillTargets() {
     if (Array.isArray(skillsState.targets) && skillsState.targets.length > 0) {
@@ -3849,6 +4010,14 @@
   function openChatSettings() {
     if (!state.activeConv) return;
     const c = state.activeConv;
+    const host = state.hosts.find((h) => h.id === c.hostId) || getSelectedHost();
+    const enabled = getHostEnabledAgents(host).slice();
+    if (c.agent && !enabled.includes(c.agent)) enabled.unshift(c.agent);
+    $('cs-agent').innerHTML = enabled.map((id) => {
+      const def = getAgentDef(id);
+      const label = def ? `${def.name}${def.isAi ? ` (${def.binary})` : '（Bash 命令）'}` : id;
+      return `<option value="${escapeHtml(id)}">${escapeHtml(label)}</option>`;
+    }).join('');
     $('cs-title').value = c.title || '';
     $('cs-agent').value = c.agent || 'codex';
     $('cs-cwd').value = c.cwd || '~';
@@ -3924,6 +4093,12 @@
   // ---- Bootstrap ----
   async function bootstrapApp() {
     connectChatWs();
+    try {
+      const reg = await api('/api/agents/registry');
+      if (Array.isArray(reg?.agents) && reg.agents.length > 0) {
+        state.agentRegistry = reg.agents;
+      }
+    } catch {}
     const { hosts } = await api('/api/hosts');
     state.hosts = hosts || [];
     if (!state.selectedHostId || !state.hosts.some((h) => h.id === state.selectedHostId)) {

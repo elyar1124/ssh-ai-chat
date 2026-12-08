@@ -21,8 +21,21 @@ export async function fetchHostModels(hostConfig, { forceRefresh = false } = {})
   }
 
   const pyCode = [
-    'import json, os, re, subprocess',
-    'out = {"codex": {"defaultModel": "", "defaultEffort": "", "models": []}, "agy": {"models": []}}',
+    'import json, os, re, shutil, subprocess',
+    'out = {',
+    '    "codex": {"defaultModel": "", "defaultEffort": "", "models": []},',
+    '    "agy": {"models": []},',
+    '    "claude": {"defaultModel": "", "models": [',
+    '        {"id": "sonnet", "name": "Claude Sonnet（推荐）", "efforts": ["low", "medium", "high", "max"]},',
+    '        {"id": "opus", "name": "Claude Opus（最强推理）", "efforts": ["low", "medium", "high", "max"]},',
+    '        {"id": "haiku", "name": "Claude Haiku（极速）", "efforts": ["low", "medium", "high"]}',
+    '    ]},',
+    '    "opencode": {"defaultModel": "", "models": []},',
+    '    "gemini": {"defaultModel": "", "models": [',
+    '        {"id": "gemini-2.5-pro", "name": "Gemini 2.5 Pro"},',
+    '        {"id": "gemini-2.5-flash", "name": "Gemini 2.5 Flash"}',
+    '    ]}',
+    '}',
     '# 1. Codex config.toml',
     'cfg_path = os.path.expanduser("~/.codex/config.toml")',
     'if os.path.exists(cfg_path):',
@@ -53,27 +66,52 @@ export async function fetchHostModels(hostConfig, { forceRefresh = false } = {})
     '# 3. Antigravity CLI models',
     'env = os.environ.copy()',
     'env["PATH"] = os.path.expanduser("~/.local/bin") + ":/usr/local/bin:" + env.get("PATH", "")',
-    'try:',
-    '    p = subprocess.run(["agy", "models"], capture_output=True, text=True, timeout=12, env=env)',
-    '    raw = (p.stdout or "") + "\\n" + (p.stderr or "")',
-    '    raw = re.sub(r"\\x1b\\[[0-9;?]*[a-zA-Z]", "", raw)',
-    '    for line in raw.replace("\\r", "\\n").splitlines():',
-    '        s = line.strip()',
-    '        if not s or "Fetching available models" in s: continue',
-    '        m = re.match(r"^([a-zA-Z0-9._:/-]+)(?:\\t+|\\s{2,})(.+)$", s)',
-    '        if m:',
-    '            out["agy"]["models"].append({"id": m.group(1).strip(), "name": m.group(2).strip()})',
-    'except Exception: pass',
+    'if shutil.which("agy", path=env["PATH"]):',
+    '    try:',
+    '        p = subprocess.run(["agy", "models"], capture_output=True, text=True, timeout=12, env=env)',
+    '        raw = (p.stdout or "") + "\\n" + (p.stderr or "")',
+    '        raw = re.sub(r"\\x1b\\[[0-9;?]*[a-zA-Z]", "", raw)',
+    '        for line in raw.replace("\\r", "\\n").splitlines():',
+    '            s = line.strip()',
+    '            if not s or "Fetching available models" in s: continue',
+    '            m = re.match(r"^([a-zA-Z0-9._:/-]+)(?:\\t+|\\s{2,})(.+)$", s)',
+    '            if m:',
+    '                out["agy"]["models"].append({"id": m.group(1).strip(), "name": m.group(2).strip()})',
+    '    except Exception: pass',
+    '# 4. Claude settings.json default model',
+    'cl_cfg = os.path.expanduser("~/.claude/settings.json")',
+    'if os.path.exists(cl_cfg):',
+    '    try:',
+    '        cd = json.load(open(cl_cfg, encoding="utf-8"))',
+    '        if isinstance(cd, dict) and cd.get("model"):',
+    '            out["claude"]["defaultModel"] = str(cd.get("model"))',
+    '    except Exception: pass',
+    '# 5. OpenCode models (if installed)',
+    'if shutil.which("opencode", path=env["PATH"]):',
+    '    try:',
+    '        p = subprocess.run(["opencode", "models"], capture_output=True, text=True, timeout=8, env=env)',
+    '        raw = re.sub(r"\\x1b\\[[0-9;?]*[a-zA-Z]", "", (p.stdout or ""))',
+    '        seen = set()',
+    '        for line in raw.splitlines():',
+    '            s = line.strip()',
+    '            if not s or "/" not in s or " " in s or s in seen: continue',
+    '            seen.add(s)',
+    '            out["opencode"]["models"].append({"id": s, "name": s})',
+    '            if len(out["opencode"]["models"]) >= 60: break',
+    '    except Exception: pass',
     'print(json.dumps(out, ensure_ascii=False))'
   ].join('\n');
 
   const b64Py = Buffer.from(pyCode, 'utf8').toString('base64');
   const cmd = `python3 -c "$(printf '%s' '${b64Py}' | base64 -d)" 2>/dev/null`;
-  const res = await execOnce(hostConfig, cmd, 18000);
+  const res = await execOnce(hostConfig, cmd, 22000);
 
   let data = {
     codex: { defaultModel: '', defaultEffort: '', models: [] },
-    agy: { models: [] }
+    agy: { models: [] },
+    claude: { defaultModel: '', models: [] },
+    opencode: { defaultModel: '', models: [] },
+    gemini: { defaultModel: '', models: [] }
   };
 
   try {

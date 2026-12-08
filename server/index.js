@@ -9,6 +9,7 @@ import express from 'express';
 import { WebSocketServer } from 'ws';
 
 import { store } from './store.js';
+import { AGENT_REGISTRY, isAiAgent, parseEnvEnabledAgents } from './agentRegistry.js';
 import { testHost, openPtyShell, parseSshCommand, connectSSH, execOnce } from './sshManager.js';
 import { runAgentTurn, buildHandoffContext, buildSteerPrefix } from './agentRunner.js';
 import {
@@ -188,6 +189,14 @@ app.use('/api', (req, res, next) => {
   next();
 });
 
+// ---- Agent Registry API ----
+app.get('/api/agents/registry', (_req, res) => {
+  res.json({
+    agents: AGENT_REGISTRY,
+    envEnabledAgents: parseEnvEnabledAgents()
+  });
+});
+
 // ---- Host APIs ----
 app.get('/api/hosts', (_req, res) => {
   res.json({ hosts: store.listHosts() });
@@ -247,9 +256,26 @@ app.post('/api/hosts/:id/test', async (req, res) => {
   if (!host) return res.status(404).json({ error: '主机不存在' });
   try {
     const result = await testHost(host);
-    res.json({ result });
+    const updatedHost = result.agents
+      ? store.setHostDetectedAgents(host.id, result.agents, { autoInitEnabled: req.body?.autoInitEnabled !== false })
+      : store.sanitizeHost(host);
+    res.json({ result, host: updatedHost });
   } catch (err) {
     res.status(400).json({ error: err.message || '连接失败' });
+  }
+});
+
+app.post('/api/hosts/:id/probe-agents', async (req, res) => {
+  const host = store.getHost(req.params.id);
+  if (!host) return res.status(404).json({ error: '主机不存在' });
+  try {
+    const result = await testHost(host);
+    const updatedHost = result.agents
+      ? store.setHostDetectedAgents(host.id, result.agents, { autoInitEnabled: req.body?.autoInitEnabled !== false })
+      : store.sanitizeHost(host);
+    res.json({ result, host: updatedHost });
+  } catch (err) {
+    res.status(400).json({ error: err.message || '探测 Agent 失败' });
   }
 });
 
@@ -914,7 +940,7 @@ function startAgentTurn(conversationId, text, safeAttachments, originWs = null, 
     historyMessages: historySnapshot,
     handoffState
   });
-  const steerText = isSteer && (turnAgent === 'codex' || turnAgent === 'agy')
+  const steerText = isSteer && isAiAgent(turnAgent)
     ? buildSteerPrefix(opts.interruptedSummary || '')
     : '';
 
@@ -1018,7 +1044,7 @@ function startAgentTurn(conversationId, text, safeAttachments, originWs = null, 
         handoffState.resumeSessionId ||
         (conv.agent === turnAgent ? conv.remoteSessionId : null);
 
-      if ((turnAgent === 'codex' || turnAgent === 'agy') && effectiveSessionId) {
+      if (isAiAgent(turnAgent) && effectiveSessionId) {
         if (resolvedStatus === 'done' || (finalState.content && finalState.content.trim())) {
           store.markAgentSynced(conversationId, turnAgent, effectiveSessionId, conv.messages.length);
         } else if (conv.agent === turnAgent) {

@@ -2,6 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import {
+  isValidAgent,
+  isAiAgent,
+  normalizeEnabledAgents,
+  parseEnvEnabledAgents
+} from './agentRegistry.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.join(__dirname, '..', 'data');
@@ -100,6 +106,8 @@ class Store {
       projects: Array.isArray(h.projects) ? h.projects : [],
       projectOrder: Array.isArray(h.projectOrder) ? h.projectOrder : [],
       convOrder: Array.isArray(h.convOrder) ? h.convOrder : [],
+      enabledAgents: normalizeEnabledAgents(h.enabledAgents) || (h.type === 'local' ? parseEnvEnabledAgents() : null),
+      detectedAgents: h.detectedAgents && typeof h.detectedAgents === 'object' ? h.detectedAgents : null,
       createdAt: h.createdAt
     };
   }
@@ -120,6 +128,8 @@ class Store {
       passphrase: String(input.passphrase || ''),
       defaultCwd: String(input.defaultCwd || '~').trim() || '~',
       projects: Array.isArray(input.projects) ? input.projects : [],
+      enabledAgents: normalizeEnabledAgents(input.enabledAgents),
+      detectedAgents: input.detectedAgents && typeof input.detectedAgents === 'object' ? input.detectedAgents : null,
       createdAt: Date.now()
     };
     this.state.hosts.push(host);
@@ -144,7 +154,33 @@ class Store {
     if (patch.privateKeyPath !== undefined) existing.privateKeyPath = String(patch.privateKeyPath).trim();
     if (patch.passphrase) existing.passphrase = String(patch.passphrase);
     if (patch.defaultCwd !== undefined) existing.defaultCwd = String(patch.defaultCwd).trim() || '~';
+    if (patch.enabledAgents !== undefined) {
+      existing.enabledAgents = normalizeEnabledAgents(patch.enabledAgents);
+    }
+    if (patch.detectedAgents !== undefined && patch.detectedAgents && typeof patch.detectedAgents === 'object') {
+      existing.detectedAgents = patch.detectedAgents;
+    }
 
+    this._save();
+    return this.sanitizeHost(existing);
+  }
+
+  setHostDetectedAgents(id, detectedAgents, { autoInitEnabled = true } = {}) {
+    const existing = this.getHost(id);
+    if (!existing || !detectedAgents || typeof detectedAgents !== 'object') return null;
+    existing.detectedAgents = detectedAgents;
+    if (autoInitEnabled && !normalizeEnabledAgents(existing.enabledAgents)) {
+      const envAgents = existing.type === 'local' ? parseEnvEnabledAgents() : null;
+      if (envAgents) {
+        existing.enabledAgents = envAgents;
+      } else {
+        const detectedIds = Object.entries(detectedAgents)
+          .filter(([, info]) => info && info.installed)
+          .map(([aid]) => aid);
+        if (!detectedIds.includes('shell')) detectedIds.push('shell');
+        existing.enabledAgents = normalizeEnabledAgents(detectedIds) || ['agy', 'codex', 'shell'];
+      }
+    }
     this._save();
     return this.sanitizeHost(existing);
   }
@@ -292,7 +328,8 @@ class Store {
     const host = this.getHost(input.hostId);
     if (!host) throw new Error('Host not found');
 
-    const agent = ['agy', 'codex', 'shell'].includes(input.agent) ? input.agent : 'codex';
+    const fallbackAgent = normalizeEnabledAgents(host.enabledAgents)?.find((a) => isAiAgent(a)) || 'codex';
+    const agent = isValidAgent(input.agent) ? input.agent : fallbackAgent;
     const id = `conv_${crypto.randomBytes(6).toString('hex')}`;
     const now = Date.now();
     const conv = {
@@ -320,7 +357,7 @@ class Store {
       createdAt: now,
       updatedAt: now
     };
-    if (agent === 'codex' || agent === 'agy') {
+    if (isAiAgent(agent)) {
       conv.agentOptions[agent] = {
         model: conv.options.model,
         effort: conv.options.effort
@@ -345,7 +382,7 @@ class Store {
     if (!conv.options || typeof conv.options !== 'object') {
       conv.options = { model: '', effort: '', agyMode: 'auto', autoApprove: true };
     }
-    if (conv.agent === 'codex' || conv.agent === 'agy') {
+    if (isAiAgent(conv.agent)) {
       if (conv.remoteSessionId && !conv.agentSessions[conv.agent]) {
         conv.agentSessions[conv.agent] = {
           sessionId: conv.remoteSessionId,
@@ -369,7 +406,7 @@ class Store {
     this.ensureAgentState(conv);
     const agent = conv.agent || 'codex';
     const total = msgCount === null ? (conv.messages?.length || 0) : msgCount;
-    if (agent !== 'codex' && agent !== 'agy') {
+    if (!isAiAgent(agent)) {
       return { needed: false, mode: 'shell', fromIndex: total, resumeSessionId: null, pendingCount: 0 };
     }
 
@@ -416,7 +453,7 @@ class Store {
 
   markAgentSynced(convId, agent, sessionId, syncedIndex) {
     const conv = this.getConversation(convId);
-    if (!conv || (agent !== 'codex' && agent !== 'agy')) return null;
+    if (!conv || !isAiAgent(agent)) return null;
     this.ensureAgentState(conv);
     const prev = conv.agentSessions[agent] || {};
     const finalSessionId = sessionId || prev.sessionId || null;
@@ -445,7 +482,7 @@ class Store {
     const prevAgent = conv.agent;
     const prevModel = conv.options?.model || '';
 
-    if (patch.agent !== undefined && ['agy', 'codex', 'shell'].includes(patch.agent)) {
+    if (patch.agent !== undefined && isValidAgent(patch.agent)) {
       if (conv.agent !== patch.agent) {
         agentSwitched = true;
         // Backfill legacy assistant messages with the previous agent before switching
@@ -455,7 +492,7 @@ class Store {
           }
         }
         // Save previous agent's model/effort preference
-        if (prevAgent === 'codex' || prevAgent === 'agy') {
+        if (isAiAgent(prevAgent)) {
           conv.agentOptions[prevAgent] = {
             model: conv.options?.model || '',
             effort: conv.options?.effort || ''
@@ -471,7 +508,7 @@ class Store {
         conv.agent = patch.agent;
 
         // Restore target agent's native session (if any) and model/effort options
-        if (patch.agent === 'codex' || patch.agent === 'agy') {
+        if (isAiAgent(patch.agent)) {
           conv.remoteSessionId = conv.agentSessions[patch.agent]?.sessionId || null;
           const savedOpts = conv.agentOptions[patch.agent] || { model: '', effort: '' };
           conv.options = {
@@ -494,7 +531,7 @@ class Store {
       conv.contextFloorIndex = conv.messages.length;
     } else if (patch.remoteSessionId !== undefined && patch.remoteSessionId !== null) {
       conv.remoteSessionId = patch.remoteSessionId;
-      if (conv.agent === 'codex' || conv.agent === 'agy') {
+      if (isAiAgent(conv.agent)) {
         const existing = conv.agentSessions[conv.agent] || { lastSyncedIndex: conv.contextFloorIndex || 0 };
         conv.agentSessions[conv.agent] = {
           sessionId: patch.remoteSessionId,

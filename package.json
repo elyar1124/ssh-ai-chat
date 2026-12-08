@@ -1,11 +1,12 @@
 {
   "name": "ssh-ai-chat",
   "version": "1.0.0",
-  "description": "Mobile-first AI Chat PWA over SSH for Codex CLI, Antigravity CLI (agy), and Shell",
+  "description": "Mobile-first AI Chat PWA over SSH for Antigravity, Codex, Claude Code, OpenCode, Gemini CLI, and Shell",
   "type": "module",
   "scripts": {
     "start": "node server/index.js",
-    "dev": "node --watch server/index.js"
+    "dev": "node --watch server/index.js",
+    "setup": "node scripts/setup.mjs"
   },
   "dependencies": {
     "@novnc/novnc": "^1.7.0",
