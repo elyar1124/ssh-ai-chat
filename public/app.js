@@ -1402,18 +1402,34 @@
     await selectConversation(conversation.id);
   }
 
-  // ---- Add Project Folder Modal ----
-  async function addAndOpenProject(projectPath) {
+  // ---- New Chat / Project Directory Picker & Folder Creator Modal ----
+  const projectPickerState = {
+    mode: 'new-chat', // 'new-chat' | 'add-project'
+    baseDir: '~',
+    homeDir: '~',
+    parentDir: null,
+    dirs: [],
+    query: '',
+    busy: false
+  };
+
+  async function addAndOpenProject(projectPath, { pinProject = true } = {}) {
     const host = getSelectedHost();
     if (!host) return;
     const cleaned = String(projectPath || '').trim();
     if (!cleaned) return;
-    const { host: updatedHost } = await api(`/api/hosts/${encodeURIComponent(host.id)}/projects`, {
-      method: 'POST',
-      body: { path: cleaned }
-    });
-    const idx = state.hosts.findIndex((h) => h.id === host.id);
-    if (idx !== -1) state.hosts[idx] = updatedHost;
+
+    let updatedHost = host;
+    const isHome = cleaned === '~' || cleaned === projectPickerState.homeDir || cleaned === (host.defaultCwd || '~');
+    if (pinProject && !isHome) {
+      const res = await api(`/api/hosts/${encodeURIComponent(host.id)}/projects`, {
+        method: 'POST',
+        body: { path: cleaned }
+      });
+      updatedHost = res.host;
+      const idx = state.hosts.findIndex((h) => h.id === host.id);
+      if (idx !== -1) state.hosts[idx] = updatedHost;
+    }
 
     const norm = normalizeProjectPath(cleaned, updatedHost);
     state.collapsedProjects.delete(`${host.id}::${norm}`);
@@ -1424,37 +1440,74 @@
     const currentAgent = state.activeConv?.agent || 'codex';
     await createNewConversation(currentAgent, norm);
     const info = projectDisplayInfo(norm, updatedHost);
-    showToast(`已添加项目「${info.name}」并新建对话`);
+    showToast(`已在「${info.name}」中新建对话`);
   }
 
-  async function openProjectModal() {
+  function renderProjectQuickChips() {
     const host = getSelectedHost();
-    if (!host) {
-      showToast('请先选择主机');
+    const wrap = $('project-quick-chips');
+    if (!wrap || !host) return;
+
+    const chips = [];
+    const seen = new Set();
+    const pushChip = (pathStr, label, isPrimary = false) => {
+      const norm = normalizeProjectPath(pathStr, host);
+      if (!norm || seen.has(norm)) return;
+      seen.add(norm);
+      chips.push({ path: norm, label, isPrimary });
+    };
+
+    const sameHostCwd = state.activeConv?.hostId === host.id ? state.activeConv.cwd : null;
+    if (sameHostCwd && sameHostCwd !== '~' && sameHostCwd !== projectPickerState.homeDir) {
+      const info = projectDisplayInfo(sameHostCwd, host);
+      pushChip(sameHostCwd, `当前 · ${info.name}`, true);
+    }
+    pushChip('~', '主目录 (~)', chips.length === 0);
+
+    for (const p of (host.projects || [])) {
+      const info = projectDisplayInfo(p, host);
+      pushChip(p, info.name, false);
+      if (chips.length >= 10) break;
+    }
+
+    wrap.innerHTML = chips.map((c) => `
+      <button type="button" class="project-quick-chip ${c.isPrimary ? 'primary-chip' : ''}" data-quick-project="${escapeHtml(c.path)}" title="${escapeHtml(c.path)}">
+        ${SVG.folderSm}
+        <span>${escapeHtml(c.label)}</span>
+      </button>
+    `).join('');
+
+    wrap.querySelectorAll('[data-quick-project]').forEach((btn) => {
+      btn.addEventListener('click', () => addAndOpenProject(btn.dataset.quickProject));
+    });
+  }
+
+  function renderProjectScanList() {
+    const host = getSelectedHost();
+    const listEl = $('project-scan-list');
+    if (!listEl || !host) return;
+
+    const existingSet = new Set([
+      ...(host.projects || []).map((p) => normalizeProjectPath(p, host)),
+      ...state.conversations.map((c) => normalizeProjectPath(c.cwd, host))
+    ]);
+
+    const q = projectPickerState.query.trim().toLowerCase();
+    const filtered = (projectPickerState.dirs || []).filter((d) => {
+      if (!q) return true;
+      return String(d.name || '').toLowerCase().includes(q) || String(d.path || '').toLowerCase().includes(q);
+    });
+
+    if (filtered.length === 0) {
+      listEl.innerHTML = `<div class="empty-muted" style="padding:14px;text-align:center;">${q ? '没有匹配的文件夹' : '当前目录下暂无子文件夹，可在上方直接新建'}</div>`;
       return;
     }
-    $('custom-project-path').value = '';
-    $('project-modal').classList.remove('hidden');
-    const listEl = $('project-scan-list');
-    listEl.innerHTML = `<div class="empty-muted">正在扫描主机上的项目目录...</div>`;
 
-    try {
-      const data = await api(`/api/hosts/${encodeURIComponent(host.id)}/projects/scan`);
-      const dirs = data.dirs || [];
-      const existingSet = new Set([
-        ...(host.projects || []).map((p) => normalizeProjectPath(p, host)),
-        ...state.conversations.map((c) => normalizeProjectPath(c.cwd, host))
-      ]);
-
-      if (dirs.length === 0) {
-        listEl.innerHTML = `<div class="empty-muted">未扫描到子目录，可在下方手动输入路径</div>`;
-        return;
-      }
-
-      listEl.innerHTML = dirs.map((d) => {
-        const norm = normalizeProjectPath(d.path, host);
-        const added = existingSet.has(norm);
-        return `
+    listEl.innerHTML = filtered.map((d) => {
+      const norm = normalizeProjectPath(d.path, host);
+      const added = existingSet.has(norm);
+      return `
+        <div class="project-dir-row">
           <button type="button" class="model-option ${added ? 'active' : ''}" data-pick-project="${escapeHtml(d.path)}">
             <span class="file-card-icon dir" style="width:32px;height:32px;">${SVG.folderSm}</span>
             <div class="model-option-main">
@@ -1466,29 +1519,141 @@
             </div>
             ${added ? `<span class="model-check" title="已在侧边栏中">${SVG.check}</span>` : ''}
           </button>
-        `;
-      }).join('');
+          <button type="button" class="project-dir-enter-btn" data-enter-dir="${escapeHtml(d.path)}" title="进入查看下一级目录" aria-label="进入目录">
+            ${SVG.chevRight}
+          </button>
+        </div>
+      `;
+    }).join('');
 
-      listEl.querySelectorAll('[data-pick-project]').forEach((btn) => {
-        btn.addEventListener('click', () => addAndOpenProject(btn.dataset.pickProject));
-      });
+    listEl.querySelectorAll('[data-pick-project]').forEach((btn) => {
+      btn.addEventListener('click', () => addAndOpenProject(btn.dataset.pickProject));
+    });
+    listEl.querySelectorAll('[data-enter-dir]').forEach((btn) => {
+      btn.addEventListener('click', () => loadProjectScanDir(btn.dataset.enterDir));
+    });
+  }
+
+  async function loadProjectScanDir(dirPath = null) {
+    const host = getSelectedHost();
+    if (!host) return;
+    const listEl = $('project-scan-list');
+    const target = dirPath || projectPickerState.baseDir || host.defaultCwd || '~';
+    listEl.innerHTML = `<div class="empty-muted" style="padding:16px;text-align:center;">正在扫描 ${escapeHtml(target)} ...</div>`;
+
+    try {
+      const data = await api(`/api/hosts/${encodeURIComponent(host.id)}/projects/scan?dir=${encodeURIComponent(target)}`);
+      projectPickerState.homeDir = data.homeDir || '~';
+      projectPickerState.baseDir = data.baseDir || target;
+      projectPickerState.parentDir = data.parentDir || null;
+      projectPickerState.dirs = data.dirs || [];
+      projectPickerState.permissionDenied = Boolean(data.permissionDenied);
+
+      const displayPath = projectPickerState.baseDir === projectPickerState.homeDir
+        ? `~ (${projectPickerState.homeDir})`
+        : projectPickerState.baseDir.startsWith(projectPickerState.homeDir + '/')
+          ? `~${projectPickerState.baseDir.slice(projectPickerState.homeDir.length)}`
+          : projectPickerState.baseDir;
+
+      $('project-browse-path').textContent = displayPath;
+      $('project-browse-path').title = projectPickerState.baseDir;
+      $('btn-project-up').disabled = !projectPickerState.parentDir;
+      $('new-folder-label').textContent = `在 ${displayPath} 下新建文件夹并开始对话`;
+      renderProjectQuickChips();
+      if (projectPickerState.permissionDenied) {
+        listEl.innerHTML = `
+          <div style="padding:14px;border-radius:12px;background:var(--amber-soft);border:1px solid rgba(251,191,36,0.3);color:var(--text);font-size:12.5px;line-height:1.55;">
+            <strong style="color:var(--amber);">无权读取该目录（macOS 磁盘访问限制）</strong><br/>
+            请在 Mac mini 打开：<b>系统设置 → 通用 → 共享 → 远程登录右侧「i」→ 开启「允许远程用户完全访问磁盘」</b>，开启后点右上角刷新即可正常访问文稿 / 桌面 / 下载目录。
+          </div>
+        `;
+      } else {
+        renderProjectScanList();
+      }
     } catch (err) {
-      listEl.innerHTML = `<div style="padding:14px;color:var(--danger);">扫描失败：${escapeHtml(err.message)}</div>`;
+      listEl.innerHTML = `<div style="padding:14px;color:var(--rose);">扫描失败：${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  async function openProjectModal(mode = 'add-project') {
+    const host = getSelectedHost();
+    if (!host) {
+      showToast('请先选择主机');
+      return;
+    }
+    projectPickerState.mode = mode;
+    projectPickerState.query = '';
+    projectPickerState.baseDir = host.defaultCwd || '~';
+    $('project-modal-title').textContent = mode === 'new-chat' ? '新建对话 · 选择项目目录' : '添加项目文件夹';
+    $('project-modal-host').textContent = host.name;
+    if ($('new-folder-name')) $('new-folder-name').value = '';
+    if ($('project-search-input')) $('project-search-input').value = '';
+    $('project-modal').classList.remove('hidden');
+    renderProjectQuickChips();
+    await loadProjectScanDir(host.defaultCwd || '~');
+  }
+
+  async function handleCreateNewFolder() {
+    const host = getSelectedHost();
+    if (!host || projectPickerState.busy) return;
+    const input = $('new-folder-name');
+    const btn = $('btn-create-new-folder');
+    const raw = (input?.value || '').trim();
+    if (!raw) {
+      showToast('请输入新文件夹名称或路径');
+      input?.focus();
+      return;
+    }
+
+    projectPickerState.busy = true;
+    btn.disabled = true;
+    btn.textContent = '创建中...';
+    try {
+      const created = await api(`/api/hosts/${encodeURIComponent(host.id)}/projects/mkdir`, {
+        method: 'POST',
+        body: {
+          parentDir: projectPickerState.baseDir || '~',
+          name: raw,
+          pin: true
+        }
+      });
+      if (created.host) {
+        const idx = state.hosts.findIndex((h) => h.id === created.host.id);
+        if (idx !== -1) state.hosts[idx] = created.host;
+      }
+      input.value = '';
+      await addAndOpenProject(created.path, { pinProject: false });
+      showToast(created.existed ? `已打开目录「${created.name}」并新建对话` : `已新建文件夹「${created.name}」并开始对话`);
+    } catch (err) {
+      showToast(`创建失败：${err.message}`);
+    } finally {
+      projectPickerState.busy = false;
+      btn.disabled = false;
+      btn.textContent = '新建并开始';
     }
   }
 
   $('btn-add-project')?.addEventListener('click', () => {
     closeDrawer();
-    openProjectModal();
+    openProjectModal('add-project');
   });
-  $('btn-refresh-projects')?.addEventListener('click', openProjectModal);
-  $('btn-add-custom-project')?.addEventListener('click', () => {
-    const val = $('custom-project-path').value.trim();
-    if (!val) {
-      showToast('请输入目录路径');
-      return;
+  $('btn-refresh-projects')?.addEventListener('click', () => loadProjectScanDir(projectPickerState.baseDir));
+  $('btn-project-up')?.addEventListener('click', () => {
+    if (projectPickerState.parentDir) loadProjectScanDir(projectPickerState.parentDir);
+  });
+  $('btn-pick-current-browse-dir')?.addEventListener('click', () => {
+    addAndOpenProject(projectPickerState.baseDir || '~');
+  });
+  $('btn-create-new-folder')?.addEventListener('click', handleCreateNewFolder);
+  $('new-folder-name')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleCreateNewFolder();
     }
-    addAndOpenProject(val);
+  });
+  $('project-search-input')?.addEventListener('input', (e) => {
+    projectPickerState.query = e.target.value || '';
+    renderProjectScanList();
   });
 
   async function selectConversation(convId) {
@@ -1530,10 +1695,9 @@
     }
   }
 
-  $('btn-new-chat').addEventListener('click', async () => {
-    const currentAgent = state.activeConv?.agent || 'codex';
-    await createNewConversation(currentAgent);
+  $('btn-new-chat').addEventListener('click', () => {
     closeDrawer();
+    openProjectModal('new-chat');
   });
 
   // ---- Topbar & Composer Meta ----

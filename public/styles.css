@@ -2506,6 +2506,90 @@ button { font-family: inherit; }
 .stat-tile-label { font-size: 11px; color: var(--text-tertiary); }
 .stat-tile-val { font-size: 15px; font-weight: 700; margin-top: 2px; font-family: var(--font-mono); }
 
+/* ---- New Chat / Project Directory Picker ---- */
+.project-quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.project-quick-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface-2);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+  max-width: 100%;
+  transition: border-color 0.14s, background 0.14s;
+}
+.project-quick-chip:hover {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.project-quick-chip.primary-chip {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.project-browse-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 11px;
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border);
+}
+
+.project-browse-path {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.project-dir-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.project-dir-row .model-option {
+  flex: 1;
+  min-width: 0;
+}
+
+.project-dir-enter-btn {
+  width: 38px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface-2);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: border-color 0.14s, background 0.14s, color 0.14s;
+}
+.project-dir-enter-btn:hover {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 /* ---- Agent Manager & Version Updater Modal ---- */
 .agents-hero {
   display: flex;

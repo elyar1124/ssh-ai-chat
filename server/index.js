@@ -457,12 +457,23 @@ app.get('/api/hosts/:id/projects/scan', async (req, res) => {
     const pyScript = [
       'import os, json, base64',
       `raw = base64.b64decode('${b64Base}').decode('utf-8', 'ignore').strip()`,
-      'home = os.path.expanduser("~")',
+      'home = os.path.abspath(os.path.expanduser("~"))',
       'base = os.path.abspath(os.path.expanduser(raw or "~"))',
+      'if not os.path.isdir(base): base = home',
+      'parent_dir = os.path.dirname(base) if base != "/" else None',
+      'skip_home = {"Library", "Applications", "Movies", "Music", "Pictures", "Public"}',
       'dirs = []',
+      'perm_denied = False',
       'if os.path.isdir(base):',
-      '    for entry in sorted(os.scandir(base), key=lambda e: e.name.lower()):',
+      '    try:',
+      '        entries = sorted(os.scandir(base), key=lambda e: e.name.lower())',
+      '    except PermissionError:',
+      '        entries = []',
+      '        perm_denied = True',
+      '    for entry in entries:',
       '        if entry.name.startswith("."):',
+      '            continue',
+      '        if base == home and entry.name in skip_home:',
       '            continue',
       '        try:',
       '            if not entry.is_dir(follow_symlinks=True):',
@@ -474,7 +485,7 @@ app.get('/api/hosts/:id/projects/scan', async (req, res) => {
       '        except Exception:',
       '            pass',
       'dirs.sort(key=lambda d: (0 if d["isGit"] else 1, -d["mtime"]))',
-      'print(json.dumps({"homeDir": home, "baseDir": base, "dirs": dirs[:80]}, ensure_ascii=False))'
+      'print(json.dumps({"homeDir": home, "baseDir": base, "parentDir": parent_dir, "permissionDenied": perm_denied, "dirs": dirs[:120]}, ensure_ascii=False))'
     ].join('\n');
     const b64Py = Buffer.from(pyScript, 'utf8').toString('base64');
     const cmd = `python3 -c "import base64; exec(base64.b64decode('${b64Py}'))"`;
@@ -486,6 +497,70 @@ app.get('/api/hosts/:id/projects/scan', async (req, res) => {
     res.json(parsed);
   } catch (err) {
     res.status(400).json({ error: err.message || '扫描项目目录失败' });
+  }
+});
+
+app.post('/api/hosts/:id/projects/mkdir', async (req, res) => {
+  const host = store.getHost(req.params.id);
+  if (!host) return res.status(404).json({ error: '主机不存在' });
+  try {
+    const body = req.body || {};
+    const parentDir = String(body.parentDir || host.defaultCwd || '~').trim() || '~';
+    const rawName = String(body.name || '').trim();
+    const rawPath = String(body.path || '').trim();
+    if (!rawName && !rawPath) {
+      return res.status(400).json({ error: '请输入新文件夹名称或路径' });
+    }
+    if (/[\x00]/.test(rawName) || /[\x00]/.test(rawPath)) {
+      return res.status(400).json({ error: '路径包含非法字符' });
+    }
+    if (rawName && (rawName === '.' || rawName === '..' || rawName.split('/').includes('..'))) {
+      return res.status(400).json({ error: '文件夹名称不能包含 ..' });
+    }
+
+    const payloadB64 = Buffer.from(
+      JSON.stringify({ parentDir, name: rawName, path: rawPath }),
+      'utf8'
+    ).toString('base64');
+
+    const pyScript = [
+      'import os, json, base64',
+      `cfg = json.loads(base64.b64decode('${payloadB64}').decode('utf-8'))`,
+      'home = os.path.abspath(os.path.expanduser("~"))',
+      'raw_path = (cfg.get("path") or "").strip()',
+      'raw_name = (cfg.get("name") or "").strip()',
+      'parent_raw = (cfg.get("parentDir") or "~").strip() or "~"',
+      'parent = os.path.abspath(os.path.expanduser(parent_raw))',
+      'if not os.path.isdir(parent): parent = home',
+      'if raw_path:',
+      '    target = os.path.abspath(os.path.expanduser(raw_path))',
+      'elif raw_name.startswith("/") or raw_name.startswith("~"):',
+      '    target = os.path.abspath(os.path.expanduser(raw_name))',
+      'else:',
+      '    target = os.path.abspath(os.path.join(parent, raw_name))',
+      'if target == "/":',
+      '    raise SystemExit("不能直接以根目录作为新文件夹")',
+      'existed = os.path.isdir(target)',
+      'if os.path.exists(target) and not existed:',
+      '    raise SystemExit("目标路径已存在同名文件")',
+      'os.makedirs(target, exist_ok=True)',
+      'print(json.dumps({"path": target, "name": os.path.basename(target), "parentDir": os.path.dirname(target), "existed": existed}, ensure_ascii=False))'
+    ].join('\n');
+
+    const b64Py = Buffer.from(pyScript, 'utf8').toString('base64');
+    const cmd = `python3 -c "import base64; exec(base64.b64decode('${b64Py}'))"`;
+    const r = await execOnce(host, cmd, 12000);
+    if (r.code !== 0) {
+      return res.status(400).json({ error: (r.stderr || r.stdout || '').trim() || '创建文件夹失败' });
+    }
+    const created = JSON.parse((r.stdout || '').trim() || '{}');
+    let updatedHost = store.sanitizeHost(host);
+    if (body.pin !== false && created.path) {
+      updatedHost = store.addHostProject(host.id, created.path) || updatedHost;
+    }
+    res.status(201).json({ ...created, host: updatedHost });
+  } catch (err) {
+    res.status(400).json({ error: err.message || '创建文件夹失败' });
   }
 });
 
