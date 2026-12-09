@@ -257,10 +257,22 @@
   };
   marked.setOptions({ gfm: true, breaks: true, renderer });
 
-  function renderMarkdown(text) {
+  function renderMarkdown(text, hostId = null) {
     if (!text) return '';
     try {
-      return marked.parse(text);
+      let html = marked.parse(text);
+      const hid = hostId || state.activeConv?.hostId || state.selectedHostId;
+      if (hid && html.includes('file://')) {
+        html = html.replace(/href="file:\/\/([^"]+)"/g, (_m, rawPath) => {
+          let decoded = rawPath;
+          try { decoded = decodeURIComponent(rawPath); } catch {}
+          const cleanPath = decoded.replace(/#L\d+(?:-L?\d+)?$/i, '');
+          const dlUrl = buildFileDownloadUrl(hid, cleanPath, false);
+          const fname = cleanPath.split('/').pop() || 'file';
+          return `href="${escapeHtml(dlUrl)}" download="${escapeHtml(fname)}"`;
+        });
+      }
+      return html;
     } catch {
       return `<pre>${escapeHtml(text)}</pre>`;
     }
@@ -2096,7 +2108,7 @@
           </div>
         `);
       } else {
-        parts.push(`<div class="md-content">${renderMarkdown(msg.content)}</div>`);
+        parts.push(`<div class="md-content">${renderMarkdown(msg.content, hostId)}</div>`);
       }
     }
 

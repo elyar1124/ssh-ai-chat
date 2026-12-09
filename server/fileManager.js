@@ -399,23 +399,24 @@ export async function deleteFile(hostConfig, filePath) {
  * Returns verified existing files: [{ path, name, size, isImage }].
  */
 export async function detectOutputFiles(hostConfig, cwd, candidatePaths = [], turnStartedAt = Date.now()) {
-  const uniqueCandidates = Array.from(new Set(candidatePaths.filter(Boolean))).slice(0, 30);
+  const uniqueCandidates = Array.from(new Set(candidatePaths.filter(Boolean))).slice(0, 40);
+  const elapsedSec = Math.max(8, Math.ceil((Date.now() - turnStartedAt) / 1000) + 12);
   const b64Payload = Buffer.from(
     JSON.stringify({
       cwd: cwd || '~',
       candidates: uniqueCandidates,
-      sinceSec: Math.floor((turnStartedAt - 2000) / 1000)
+      elapsedSec
     }),
     'utf8'
   ).toString('base64');
 
-  // Lightweight Python 3 probe (falls back gracefully if python3 unavailable)
+  // Lightweight Python 3 probe using remote host's own clock (avoids clock skew between server & Mac/Linux)
   const pyCode = [
-    'import os, sys, json, base64',
+    'import os, sys, json, base64, time',
     'cfg = json.loads(base64.b64decode(sys.argv[1]).decode("utf-8"))',
     'cwd = os.path.expanduser(cfg["cwd"] or "~")',
     'if not os.path.isdir(cwd): cwd = os.path.expanduser("~")',
-    'since = cfg["sinceSec"]',
+    'since = time.time() - float(cfg.get("elapsedSec") or 30)',
     'seen = {}',
     'def add(p):',
     '    if not p: return',
@@ -433,7 +434,7 @@ export async function detectOutputFiles(hostConfig, cwd, candidatePaths = [], tu
     'for root, dirs, files in os.walk(cwd):',
     '    rel = os.path.relpath(root, cwd)',
     '    depth = 0 if rel == "." else rel.count(os.sep) + 1',
-    '    dirs[:] = [d for d in dirs if d not in skip_dirs and not d.startswith(".")] if depth < 2 else []',
+    '    dirs[:] = [d for d in dirs if d not in skip_dirs and not d.startswith(".")] if depth < 3 else []',
     '    for f in files:',
     '        if f.startswith(".") or f in ("state.json", "state.json.tmp") or f.endswith(skip_exts): continue',
     '        fp = os.path.join(root, f)',

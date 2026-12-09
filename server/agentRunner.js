@@ -374,28 +374,62 @@ function buildShellCommand(prompt, conv) {
   return `${envPrelude(conv.cwd)}; ${prompt}`;
 }
 
+function safeDecodeUri(s) {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+}
+
 /**
- * Extract likely file paths from assistant Markdown text (supports Chinese filenames too).
+ * Extract likely file paths from assistant Markdown text and tool outputs
+ * (supports Chinese filenames, spaces, parentheses, and long URL-encoded file:// URIs).
  */
 function extractMentionedPaths(text = '') {
   const found = new Set();
   const str = String(text || '');
 
-  // 1) Backtick-wrapped paths like `report.docx` or `/root/申论范文.docx`
-  for (const m of str.matchAll(/`([^`\n]{2,220}\.[a-zA-Z0-9]{1,8})`/g)) {
-    const p = m[1].trim();
-    if (!p.includes('://') && !p.startsWith('-')) found.add(p);
+  const addPath = (raw) => {
+    const cleaned = safeDecodeUri(String(raw || '').trim())
+      .replace(/^file:\/\//i, '')
+      .replace(/#L\d+(?:-L?\d+)?$/i, '')
+      .trim();
+    if (!cleaned || cleaned.includes('://') || cleaned.startsWith('-')) return;
+    if (/\.[a-zA-Z0-9]{1,8}$/.test(cleaned)) {
+      found.add(cleaned);
+    }
+  };
+
+  // 1) Backtick-wrapped paths like `report.docx` or `/Users/elyar/没有个性的人 (...).epub`
+  for (const m of str.matchAll(/`([^`\n]{2,500}\.[a-zA-Z0-9]{1,8})`/g)) {
+    addPath(m[1]);
   }
 
-  // 2) Markdown file links [label](file:///path) or [label](/path/to/file.ext)
-  for (const m of str.matchAll(/\]\((?:file:\/\/)?([^)\s]{2,240}\.[a-zA-Z0-9]{1,8})\)/g)) {
-    const p = decodeURIComponent(m[1]).trim();
-    if (!p.includes('://')) found.add(p);
+  // 2) Markdown angle-bracket file links: [label](<file:///path with spaces & ).epub>)
+  for (const m of str.matchAll(/\]\(<((?:file:\/\/)?\/[^>\n]{2,1500}\.[a-zA-Z0-9]{1,8}(?:#[^>\n]*)?)>\)/g)) {
+    addPath(m[1]);
   }
 
-  // 3) Bare absolute paths with extensions like /root/foo/bar.docx
-  for (const m of str.matchAll(/(?:^|[\s"'：(（])(\/[^\s"'`<>()（）,，;；:：]{2,200}\.[a-zA-Z0-9]{1,8})/g)) {
-    found.add(m[1].trim());
+  // 3) Markdown file links: [label](file:///...) or [label](/path/to/file.ext)
+  // Allow URL-encoded UTF-8 up to 1500 chars AND spaces/parentheses inside filename before final .ext)
+  for (const m of str.matchAll(/\]\(((?:file:\/\/)?\/[^\n]{2,1500}?\.[a-zA-Z0-9]{1,8}(?:#[^)\s\n]*)?)\)/g)) {
+    addPath(m[1]);
+  }
+  for (const m of str.matchAll(/\]\(([^()\s\n]{2,500}\.[a-zA-Z0-9]{1,8})\)/g)) {
+    if (!/^https?:\/\//i.test(m[1]) && !/^mailto:/i.test(m[1])) {
+      addPath(m[1]);
+    }
+  }
+
+  // 4) Bare absolute paths on a line (supports spaces & parens up to common document/book/media extensions)
+  for (const m of str.matchAll(/(?:^|[\s"'：(（])(\/[^\n"'`<>]{2,360}\.(?:epub|pdf|docx?|xlsx?|pptx?|mobi|azw3|txt|md|csv|json|zip|tar\.gz|tgz|png|jpe?g|webp|gif|svg|mp3|mp4|wav|m4a))\b/gi)) {
+    addPath(m[1]);
+  }
+
+  // 5) General bare absolute paths without spaces
+  for (const m of str.matchAll(/(?:^|[\s"'：(（])(\/[^\s"'`<>()（）,，;；:：]{2,300}\.[a-zA-Z0-9]{1,8})/g)) {
+    addPath(m[1]);
   }
 
   return Array.from(found);
@@ -1114,6 +1148,19 @@ export function runAgentTurn({
       if (!aborted) {
         for (const p of extractMentionedPaths(turn.state.content)) {
           turn.candidateFiles.add(p);
+        }
+        // Also scan tool outputs/inputs (e.g. zlib download saving into ~/Documents/...)
+        for (const t of turn.state.tools) {
+          if (t?.output) {
+            for (const p of extractMentionedPaths(t.output)) {
+              turn.candidateFiles.add(p);
+            }
+          }
+          if (t?.input) {
+            for (const p of extractMentionedPaths(t.input)) {
+              turn.candidateFiles.add(p);
+            }
+          }
         }
         try {
           const uploadedPaths = new Set((attachments || []).map((a) => a.path));
