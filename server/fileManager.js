@@ -3,6 +3,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { connectSSH, execOnce } from './sshManager.js';
+import { resolveSafeFileHeaders } from './security.js';
 
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg', '.heic']);
 
@@ -312,13 +313,11 @@ export async function streamFileToResponse(hostConfig, filePath, res, { inline =
     if (st.isDirectory()) throw new Error('不能直接下载文件夹');
     const name = path.basename(absPath);
     const mime = getMimeType(name);
-    const encoded = encodeURIComponent(name);
-    res.setHeader('Content-Type', mime);
+    const headers = resolveSafeFileHeaders(name, mime, inline);
+    for (const [k, v] of Object.entries(headers)) {
+      res.setHeader(k, v);
+    }
     res.setHeader('Content-Length', st.size);
-    res.setHeader(
-      'Content-Disposition',
-      `${inline ? 'inline' : 'attachment'}; filename="${name.replace(/[^\x20-\x7e]/g, '_')}"; filename*=UTF-8''${encoded}`
-    );
     const stream = fs.createReadStream(absPath);
     stream.on('error', () => {
       if (!res.headersSent) res.status(500).end();
@@ -340,13 +339,11 @@ export async function streamFileToResponse(hostConfig, filePath, res, { inline =
 
     const name = path.posix.basename(absPath);
     const mime = getMimeType(name);
-    const encoded = encodeURIComponent(name);
-    res.setHeader('Content-Type', mime);
+    const headers = resolveSafeFileHeaders(name, mime, inline);
+    for (const [k, v] of Object.entries(headers)) {
+      res.setHeader(k, v);
+    }
     if (typeof st.size === 'number') res.setHeader('Content-Length', st.size);
-    res.setHeader(
-      'Content-Disposition',
-      `${inline ? 'inline' : 'attachment'}; filename="${name.replace(/[^\x20-\x7e]/g, '_')}"; filename*=UTF-8''${encoded}`
-    );
 
     const rs = sftp.createReadStream(absPath);
     const cleanup = () => {

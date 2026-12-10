@@ -257,6 +257,39 @@
   };
   marked.setOptions({ gfm: true, breaks: true, renderer });
 
+  const DOMPURIFY_CONFIG = {
+    FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'form', 'style'],
+    ADD_ATTR: ['class', 'type', 'data-copy', 'href', 'download', 'target', 'rel']
+  };
+
+  if (typeof DOMPurify !== 'undefined' && typeof DOMPurify.addHook === 'function') {
+    DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+      for (const attr of ['href', 'src', 'xlink:href']) {
+        if (node.hasAttribute && node.hasAttribute(attr)) {
+          const normalized = String(node.getAttribute(attr) || '')
+            .replace(/[\x00-\x20]+/g, '')
+            .toLowerCase();
+          if (normalized.startsWith('javascript:') || normalized.startsWith('data:text/html')) {
+            node.removeAttribute(attr);
+          }
+        }
+      }
+      if (node.tagName === 'A' && node.getAttribute('target') === '_blank') {
+        const existingRel = String(node.getAttribute('rel') || '')
+          .split(/\s+/)
+          .filter(Boolean);
+        const relSet = new Set(existingRel.map((r) => r.toLowerCase()));
+        relSet.add('noopener');
+        relSet.add('noreferrer');
+        node.setAttribute('rel', Array.from(relSet).join(' '));
+      }
+    });
+  }
+
+  function isSafeFileRewritePath(p) {
+    return typeof p === 'string' && p.length > 0 && !/[\x00-\x1f\x7f"'<>]/.test(p);
+  }
+
   function renderMarkdown(text, hostId = null) {
     if (!text) return '';
     try {
@@ -267,12 +300,21 @@
           let decoded = rawPath;
           try { decoded = decodeURIComponent(rawPath); } catch {}
           const cleanPath = decoded.replace(/#L\d+(?:-L?\d+)?$/i, '');
+          if (!isSafeFileRewritePath(cleanPath)) {
+            return 'href="#"';
+          }
           const dlUrl = buildFileDownloadUrl(hid, cleanPath, false);
+          if (!isSafeFileRewritePath(dlUrl)) {
+            return 'href="#"';
+          }
           const fname = cleanPath.split('/').pop() || 'file';
           return `href="${escapeHtml(dlUrl)}" download="${escapeHtml(fname)}"`;
         });
       }
-      return html;
+      if (typeof DOMPurify !== 'undefined' && typeof DOMPurify.sanitize === 'function') {
+        return DOMPurify.sanitize(html, DOMPURIFY_CONFIG);
+      }
+      return `<pre>${escapeHtml(text)}</pre>`;
     } catch {
       return `<pre>${escapeHtml(text)}</pre>`;
     }

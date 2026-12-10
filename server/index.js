@@ -39,6 +39,14 @@ import {
   checkHostAgentStatus,
   runAgentUpdateStream
 } from './agentUpdater.js';
+import {
+  createLoginRateLimiter,
+  getClientIp,
+  resolveBindHost,
+  isSecureRequest,
+  buildSessionCookie,
+  buildClearSessionCookie
+} from './security.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.join(__dirname, '..');
@@ -46,8 +54,11 @@ const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
 const NM_DIR = path.join(ROOT_DIR, 'node_modules');
 
 const PORT = Number(process.env.PORT) || 3456;
-const HOST = process.env.HOST || '0.0.0.0';
 const APP_PASSWORD = (process.env.APP_PASSWORD || '').trim();
+const RAW_ENV_HOST = (process.env.HOST || '').trim();
+const HOST = resolveBindHost({ envHost: RAW_ENV_HOST, appPassword: APP_PASSWORD });
+const SESSION_MAX_AGE_SEC = 60 * 60 * 24 * 30;
+const loginRateLimiter = createLoginRateLimiter();
 
 const validSessions = new Set();
 
@@ -77,6 +88,12 @@ function safeEqual(a, b) {
 }
 
 const app = express();
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  next();
+});
 app.use(express.json({ limit: '2mb' }));
 
 // ---- Built-in Gzip / Brotli Compression (for fast weak-network loads) ----
@@ -164,15 +181,36 @@ app.post('/api/auth/login', (req, res) => {
   if (!APP_PASSWORD) {
     return res.json({ ok: true });
   }
+  const clientIp = getClientIp(req);
+  const limitStatus = loginRateLimiter.check(clientIp);
+  if (!limitStatus.allowed) {
+    res.setHeader('Retry-After', String(limitStatus.retryAfterSec));
+    return res.status(429).json({
+      error: `登录尝试过于频繁，请 ${limitStatus.retryAfterSec} 秒后再试`
+    });
+  }
+
   const password = String(req.body?.password || '');
   if (!safeEqual(password, APP_PASSWORD)) {
+    const failStatus = loginRateLimiter.recordFailure(clientIp);
+    if (!failStatus.allowed) {
+      res.setHeader('Retry-After', String(failStatus.retryAfterSec));
+      return res.status(429).json({
+        error: `登录失败次数过多，请 ${failStatus.retryAfterSec} 秒后再试`
+      });
+    }
     return res.status(401).json({ error: '访问密码不正确' });
   }
+
+  loginRateLimiter.reset(clientIp);
   const sid = crypto.randomBytes(24).toString('hex');
   validSessions.add(sid);
   res.setHeader(
     'Set-Cookie',
-    `ssh_ai_sid=${sid}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${60 * 60 * 24 * 30}`
+    buildSessionCookie(sid, {
+      secure: isSecureRequest(req),
+      maxAgeSec: SESSION_MAX_AGE_SEC
+    })
   );
   return res.json({ ok: true });
 });
@@ -180,7 +218,10 @@ app.post('/api/auth/login', (req, res) => {
 app.post('/api/auth/logout', (req, res) => {
   const cookies = parseCookies(req.headers.cookie);
   if (cookies.ssh_ai_sid) validSessions.delete(cookies.ssh_ai_sid);
-  res.setHeader('Set-Cookie', 'ssh_ai_sid=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
+  res.setHeader(
+    'Set-Cookie',
+    buildClearSessionCookie({ secure: isSecureRequest(req) })
+  );
   res.json({ ok: true });
 });
 
@@ -963,6 +1004,9 @@ const NO_STORE_CACHE = 'no-store, no-cache, must-revalidate';
 app.get('/vendor/marked.umd.js', (req, res) => {
   sendStaticAsset(req, res, path.join(NM_DIR, 'marked', 'lib', 'marked.umd.js'), 'application/javascript; charset=utf-8', IMMUTABLE_CACHE);
 });
+app.get('/vendor/purify.min.js', (req, res) => {
+  sendStaticAsset(req, res, path.join(NM_DIR, 'dompurify', 'dist', 'purify.min.js'), 'application/javascript; charset=utf-8', IMMUTABLE_CACHE);
+});
 app.get('/vendor/xterm.js', (req, res) => {
   sendStaticAsset(req, res, path.join(NM_DIR, '@xterm', 'xterm', 'lib', 'xterm.js'), 'application/javascript; charset=utf-8', IMMUTABLE_CACHE);
 });
@@ -1642,6 +1686,11 @@ setInterval(() => {
 }, 25000).unref();
 
 server.listen(PORT, HOST, () => {
-  console.log(`\n🚀 SSH AI Chat 已启动: http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);
-  console.log(`🔒 访问密码保护: ${APP_PASSWORD ? '已开启 (APP_PASSWORD)' : '未开启（可设置环境变量 APP_PASSWORD 开启）'}\n`);
+  const displayHost = HOST === '0.0.0.0' ? 'localhost' : HOST;
+  console.log(`\n🚀 SSH AI Chat 已启动: http://${displayHost}:${PORT} (实际监听: ${HOST}:${PORT})`);
+  console.log(`🔒 访问密码保护: ${APP_PASSWORD ? '已开启 (APP_PASSWORD)' : '未开启（可设置环境变量 APP_PASSWORD 开启）'}`);
+  if (!APP_PASSWORD && (HOST === '0.0.0.0' || HOST === '::')) {
+    console.warn(`⚠️  [安全警告] 当前显式监听 ${HOST} 且未设置 APP_PASSWORD，任何可达客户端均可直接访问本机与已配置 SSH 主机！建议设置 APP_PASSWORD 或改回 HOST=127.0.0.1。`);
+  }
+  console.log('');
 });

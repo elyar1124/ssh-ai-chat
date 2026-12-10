@@ -10,13 +10,15 @@ import {
 } from './agentRegistry.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = path.join(__dirname, '..', 'data');
-const STATE_FILE = path.join(DATA_DIR, 'state.json');
+const DEFAULT_DATA_DIR = path.join(__dirname, '..', 'data');
 
-function ensureDataDir() {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+function resolveDataDir(dirOrOpts) {
+  const override = typeof dirOrOpts === 'string' ? dirOrOpts : dirOrOpts?.dataDir;
+  const raw = override ?? process.env.SSH_AI_DATA_DIR;
+  if (raw && String(raw).trim()) {
+    return path.resolve(String(raw).trim());
   }
+  return DEFAULT_DATA_DIR;
 }
 
 function defaultState() {
@@ -44,16 +46,24 @@ function defaultState() {
   };
 }
 
-class Store {
-  constructor() {
-    ensureDataDir();
+export class Store {
+  constructor(dirOrOpts) {
+    this.dataDir = resolveDataDir(dirOrOpts);
+    this.stateFile = path.join(this.dataDir, 'state.json');
+    this._ensureDataDir();
     this.state = this._load();
+  }
+
+  _ensureDataDir() {
+    if (!fs.existsSync(this.dataDir)) {
+      fs.mkdirSync(this.dataDir, { recursive: true, mode: 0o700 });
+    }
   }
 
   _load() {
     try {
-      if (fs.existsSync(STATE_FILE)) {
-        const raw = fs.readFileSync(STATE_FILE, 'utf8');
+      if (fs.existsSync(this.stateFile)) {
+        const raw = fs.readFileSync(this.stateFile, 'utf8');
         const parsed = JSON.parse(raw);
         return {
           hosts: Array.isArray(parsed.hosts) && parsed.hosts.length > 0 ? parsed.hosts : defaultState().hosts,
@@ -70,10 +80,10 @@ class Store {
   }
 
   _save(state = this.state) {
-    ensureDataDir();
-    const tmp = `${STATE_FILE}.tmp`;
+    this._ensureDataDir();
+    const tmp = `${this.stateFile}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(state, null, 2), { mode: 0o600 });
-    fs.renameSync(tmp, STATE_FILE);
+    fs.renameSync(tmp, this.stateFile);
   }
 
   // ---- Hosts ----
