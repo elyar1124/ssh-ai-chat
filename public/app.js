@@ -290,10 +290,32 @@
     return typeof p === 'string' && p.length > 0 && !/[\x00-\x1f\x7f"'<>]/.test(p);
   }
 
+  function preprocessCjkBold(md) {
+    if (!md || !md.includes('**')) return md;
+    const saved = [];
+    const stash = (m) => {
+      const idx = saved.length;
+      saved.push(m);
+      return `\uE000${idx}\uE001`;
+    };
+    // Protect closed fenced code blocks, unclosed streaming fences, and inline code spans
+    let work = String(md)
+      .replace(/^([ \t]*`{3,}[\s\S]*?^[ \t]*`{3,}[ \t]*$)/gm, stash)
+      .replace(/^([ \t]*`{3,}[\s\S]*)$/m, stash)
+      .replace(/(`{2,})([^\n]+?)\1/g, stash)
+      .replace(/`([^`\n]+?)`/g, stash);
+    // Fix CommonMark flanking-delimiter failure for **...** adjacent to CJK punctuation/code spans
+    work = work.replace(
+      /(?<!\*)\*\*(?!\s|\*)([^\n*]+?)(?<!\s|\*)\*\*(?!\*)/g,
+      '<strong>$1</strong>'
+    );
+    return work.replace(/\uE000(\d+)\uE001/g, (_m, i) => saved[Number(i)]);
+  }
+
   function renderMarkdown(text, hostId = null) {
     if (!text) return '';
     try {
-      let html = marked.parse(text);
+      let html = marked.parse(preprocessCjkBold(text));
       const hid = hostId || state.activeConv?.hostId || state.selectedHostId;
       if (hid && html.includes('file://')) {
         html = html.replace(/href="file:\/\/([^"]+)"/g, (_m, rawPath) => {

@@ -1066,7 +1066,10 @@ button { font-family: inherit; }
   display: flex;
   flex-direction: column;
   gap: 9px;
+  min-width: 0;
+  max-width: 100%;
   word-break: break-word;
+  overflow-wrap: anywhere;
 }
 @media (max-width: 520px) {
   .msg-assistant-body { padding-left: 2px; }
@@ -1170,6 +1173,17 @@ button { font-family: inherit; }
 }
 
 /* Markdown Prose */
+.md-content {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.md-content > pre {
+  max-width: 100%;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
 .md-content > *:first-child { margin-top: 0; }
 .md-content > *:last-child { margin-bottom: 0; }
 .md-content p { margin: 0 0 10px; }
